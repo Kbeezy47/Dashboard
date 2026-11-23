@@ -1,4 +1,4 @@
-import express, { Request, Response } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import os from 'os';
 import { readFile } from 'fs/promises';
@@ -8,7 +8,14 @@ import { createServer as createViteServer } from 'vite';
 import si from 'systeminformation';
 import { initTelegram, client, parseTelegramBalance, TelegramBalance } from "./services/telegramClient";
 import { NewMessage } from "telegram/events";
-import { MiningStats, WalletBalance, PoolBalance, PriceData, PricePoint } from './types';
+import { MiningStats, WalletBalance, PoolBalance, PriceData, PricePoint, AutoThermalConfig } from './types';
+import {
+  initGpuPower,
+  getStatus as getGpuPowerStatus,
+  setPowerLimitWatts,
+  updateAutoThermal,
+  GpuPowerError,
+} from './services/gpuPower';
 import {
   fetchKryptexPoolSplit,
   normalizePoolBalance,
@@ -66,7 +73,10 @@ if (!process.env.TELEGRAM_SESSION) {
 
 // --- Security: No reverse proxy in local-only mode ---
 // Caddy/Tailscale handled external access previously. Running locally without
-// a proxy means we should NOT trust X-Forwarded-* headers from clients.
+// a proxy means we should NOT trust X-Forwarded-* headers from clients: keep
+// req.ip (and therefore rate limiting) keyed to the real socket address. The
+// GPU power gate below is the one deliberate exception — it reads
+// X-Forwarded-For directly but validates every hop against a strict allowlist.
 app.set('trust proxy', false);
 
 // --- Security: HTTP security headers ---
@@ -365,6 +375,10 @@ let cachedSensors: Map<string, HwinfoSensor> | null = null;
 
 async function startServer() {
   // Initialize your existing Express/Bun server logic here...
+
+  // Prime GPU power state (admin check, hardware limits, persisted config)
+  // and start the Auto-Thermal loop before any network-backed work.
+  await initGpuPower();
 
   // Local file, so this is ready before the network-backed wallet and pool
   // fetches (and before Telegram, which may block on an interactive login).
@@ -922,6 +936,139 @@ app.get('/api/prl-price', async (req: Request, res: Response) => {
       available: false,
       error: err instanceof Error ? err.message : String(err),
     });
+  }
+});
+
+// --- GPU Power Control (nvidia-smi) -------------------------------------------
+// POST routes mutate hardware state, so they are gated to trusted networks:
+// loopback, the private LAN (192.168.* / 10.*) and Tailscale's 100.64.0.0/10
+// CGNAT range. The dashboard binds to 0.0.0.0 and is also reachable through
+// the optional Caddy/Tailscale reverse proxy (which adds basicauth), so a
+// request can arrive either directly from a LAN/Tailscale client or from Caddy
+// on loopback with the real client IP in X-Forwarded-For. Set
+// GPU_POWER_ALLOW_REMOTE=1 to disable this gate on a fully trusted network.
+
+// Normalises an address for comparison: trims/lowercases, unwraps bracketed
+// IPv6, strips the IPv4-mapped IPv6 "::ffff:" prefix, and drops a trailing
+// ":port" from plain IPv4. e.g. "[::ffff:127.0.0.1]:51234" -> "127.0.0.1".
+function normalizeIp(raw: string): string {
+  let ip = raw.trim().toLowerCase();
+
+  // "[::1]:1234" / "[::ffff:127.0.0.1]" -> "::1" / "::ffff:127.0.0.1"
+  if (ip.startsWith('[')) {
+    const end = ip.indexOf(']');
+    if (end !== -1) ip = ip.slice(1, end);
+  }
+
+  // IPv4-mapped IPv6 -> plain IPv4 (::ffff:127.0.0.1, ::ffff:10.0.0.5,
+  // ::ffff:100.64.0.1, ...). This is the only v6 form we otherwise accept.
+  if (ip.startsWith('::ffff:')) {
+    ip = ip.slice('::ffff:'.length);
+  }
+
+  // Drop a trailing port from a plain IPv4 "host:port" (never IPv6, which has
+  // more than one colon).
+  if ((ip.match(/:/g) || []).length === 1) {
+    const [host, port] = ip.split(':');
+    if (port && /^\d+$/.test(port)) ip = host;
+  }
+
+  return ip;
+}
+
+// True when a single, already-normalised address is on a trusted network.
+function isAllowedIp(ip: string): boolean {
+  if (!ip) return false;
+
+  // Loopback: ::1, localhost and the whole 127.0.0.0/8 block.
+  if (ip === '::1' || ip === 'localhost' || ip.startsWith('127.')) return true;
+
+  // Private LAN + Tailscale are IPv4 ranges, so require a dotted-quad.
+  const parts = ip.split('.');
+  if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p))) return false;
+  const octets = parts.map(Number);
+  if (octets.some((o) => o > 255)) return false;
+  const [a, b] = octets;
+
+  if (a === 192 && b === 168) return true;           // 192.168.0.0/16
+  if (a === 10) return true;                          // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // Tailscale 100.64.0.0/10
+
+  return false;
+}
+
+// Collects every address that describes the request's origin and requires all
+// of them to be trusted:
+//   * the socket peer (req.ip is this too, because `trust proxy` is false), and
+//   * every hop in X-Forwarded-For, which Caddy sets to the real client IP.
+// Reading X-Forwarded-For here (instead of enabling `trust proxy`) keeps the
+// rate limiter keyed to the real socket. Requiring *all* addresses to be
+// trusted stops a public client being smuggled through Caddy or spoofing
+// X-Forwarded-For, while still allowing direct LAN/Tailscale clients and
+// Caddy-proxied clients (loopback socket + LAN/Tailscale forwarded IP).
+function isLocalRequest(req: Request): boolean {
+  const socketIp = req.socket.remoteAddress || '';
+
+  const xff = req.headers['x-forwarded-for'];
+  const forwarded = (Array.isArray(xff) ? xff : [xff ?? ''])
+    .join(',')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const candidates = [socketIp, ...forwarded].map(normalizeIp).filter(Boolean);
+
+  return candidates.length > 0 && candidates.every(isAllowedIp);
+}
+
+function requireLocal(req: Request, res: Response, next: NextFunction): void {
+  if (process.env.GPU_POWER_ALLOW_REMOTE === '1' || isLocalRequest(req)) {
+    next();
+    return;
+  }
+  res.status(403).json({ error: 'GPU power control is restricted to local requests.' });
+}
+
+function handleGpuPowerError(res: Response, err: unknown): void {
+  if (err instanceof GpuPowerError) {
+    res.status(err.status).json({ error: err.message });
+    return;
+  }
+  console.error('GPU power control error:', err);
+  res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+}
+
+// Live power limits, temperatures, admin state and Auto-Thermal config.
+app.get('/api/gpu/power', async (_req: Request, res: Response) => {
+  try {
+    res.json(await getGpuPowerStatus());
+  } catch (err) {
+    console.error('Failed to read GPU power status:', err);
+    res.status(503).json({ error: 'Unable to query GPU power status.' });
+  }
+});
+
+// Apply a manual power limit (watts). Requires an elevated server.
+app.post('/api/gpu/power', requireLocal, async (req: Request, res: Response) => {
+  const watts = (req.body as { watts?: unknown } | undefined)?.watts;
+  if (typeof watts !== 'number' || !Number.isFinite(watts)) {
+    res.status(400).json({ error: 'A finite "watts" value is required.' });
+    return;
+  }
+  try {
+    res.json(await setPowerLimitWatts(watts));
+  } catch (err) {
+    handleGpuPowerError(res, err);
+  }
+});
+
+// Update (partial) Auto-Thermal Guard config; validated and persisted by the service.
+app.post('/api/gpu/auto-thermal', requireLocal, async (req: Request, res: Response) => {
+  const config = (req.body ?? {}) as Partial<AutoThermalConfig>;
+  try {
+    res.json(await updateAutoThermal(config));
+  } catch (err) {
+    handleGpuPowerError(res, err);
   }
 });
 

@@ -1,4 +1,4 @@
-import { DashboardData, MiningStats, WalletBalance, PoolBalance, PriceData, Timeframe } from '../types';
+import { DashboardData, MiningStats, WalletBalance, PoolBalance, PriceData, Timeframe, GpuPowerStatus, AutoThermalConfig } from '../types';
 
 export const fetchDashboardData = async (): Promise<DashboardData> => {
   const response = await fetch('/api/dashboard');
@@ -212,3 +212,42 @@ export const fetchPriceData = async (timeframe: Timeframe = '24h'): Promise<Pric
   }
   return response.json();
 };
+
+// --- GPU Power Control (nvidia-smi) -------------------------------------------
+
+// POST helper that surfaces the server's error message (e.g. the 403 admin
+// warning) instead of a generic "request failed" string.
+async function postGpuPower<T>(url: string, body: unknown): Promise<T> {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    let message = `GPU power request failed (${response.status})`;
+    try {
+      const payload = (await response.json()) as { error?: string };
+      if (payload?.error) message = payload.error;
+    } catch {
+      // No JSON body; keep the status-based message.
+    }
+    throw new Error(message);
+  }
+  return response.json() as Promise<T>;
+}
+
+export const fetchGpuPowerStatus = async (): Promise<GpuPowerStatus> => {
+  const response = await fetch('/api/gpu/power');
+  if (!response.ok) {
+    throw new Error('Failed to fetch GPU power status');
+  }
+  return response.json();
+};
+
+export const updateGpuPowerLimit = (watts: number): Promise<GpuPowerStatus> =>
+  postGpuPower<GpuPowerStatus>('/api/gpu/power', { watts });
+
+export const updateGpuAutoThermal = (
+  config: Partial<AutoThermalConfig>,
+): Promise<GpuPowerStatus> =>
+  postGpuPower<GpuPowerStatus>('/api/gpu/auto-thermal', config);

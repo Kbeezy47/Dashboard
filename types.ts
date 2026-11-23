@@ -135,3 +135,34 @@ export type Timeframe = '1h' | '6h' | '24h' | '7d' | '30d';
 
 // Supported averaging algorithms shown as chart tabs.
 export type AverageAlgorithm = 'raw' | 'sma' | 'ema' | 'bb';
+
+// --- GPU Power Control (nvidia-smi) -------------------------------------------
+
+// Configuration for the optional background Auto-Thermal Guard. The guard
+// steps the power limit down when the GPU (preferring the Hot Spot sensor) gets
+// too hot, and steps it back up once it has cooled by `hysteresisC`.
+export interface AutoThermalConfig {
+  enabled: boolean;
+  maxTempC: number;       // Default: 90 (step down at >= maxTempC)
+  hysteresisC: number;    // Default: 5  (step up at <= maxTempC - hysteresisC)
+  stepWatts: number;      // Default: 5  (watt adjustment per step)
+  minWatts: number;       // Floor for auto-throttling (clamped to hardware min)
+  maxWatts: number;       // Ceiling for auto-scaling (clamped to hardware max)
+  cooldownSec: number;    // Default: 45 (seconds between automatic adjustments)
+}
+
+// Live snapshot returned by GET /api/gpu/power and by both POST endpoints.
+export interface GpuPowerStatus {
+  supported: boolean;            // false when nvidia-smi is unavailable
+  isAdmin: boolean;              // false when the server cannot run `nvidia-smi -pl`
+  currentDrawWatts: number | null;
+  currentLimitWatts: number;
+  defaultLimitWatts: number;
+  minLimitWatts: number;
+  maxLimitWatts: number;
+  coreTempC: number | null;
+  hotSpotTempC: number | null;    // From HWiNFO64 Registry VSB (GPU Hot Spot)
+  autoThermal: AutoThermalConfig;
+  lastAction: string | null;
+  lastActionAt: string | null;
+}
