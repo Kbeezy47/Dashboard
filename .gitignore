@@ -99,6 +99,8 @@ $RECYCLE.BIN/
 *.tmp
 .temp/
 .tmp/
+hashrate.txt
+Caddyfile
 
 # GPU power control runtime config (persisted Auto-Thermal settings)
 gpu-power-config.json
