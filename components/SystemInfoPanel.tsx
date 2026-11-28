@@ -1,6 +1,5 @@
 import React from 'react';
 import StatCard from './StatCard';
-import GpuPowerControl from './GpuPowerControl';
 import { DashboardData } from '../types';
 import {
   Fan,
@@ -187,9 +186,6 @@ const SystemInfoPanel: React.FC<SystemInfoPanelProps> = ({ data }) => {
           />
         </div>
       </div>
-
-      {/* Live GPU power limit slider + Auto-Thermal Guard */}
-      <GpuPowerControl />
     </div>
   );
 };
