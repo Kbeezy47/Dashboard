@@ -167,6 +167,42 @@ export interface GpuPowerStatus {
   lastActionAt: string | null;
 }
 
+// --- GPU Clock Control (nvidia-smi -lgc / -lmc) -------------------------------
+
+export type ClockLockMode = 'cap' | 'lock';
+
+export interface ClockLockState {
+  mode: ClockLockMode;
+  minMHz: number;
+  maxMHz: number;
+}
+
+export interface GpuClockStatus {
+  supported: boolean;
+  isAdmin: boolean;
+  currentGpuClockMHz: number | null;
+  maxGpuClockMHz: number;
+  minGpuClockMHz: number;
+  currentMemClockMHz: number | null;
+  maxMemClockMHz: number;
+  minMemClockMHz: number;
+  gpuClockLock: ClockLockState | null;
+  memClockLock: ClockLockState | null;
+  lastAction: string | null;
+  lastActionAt: string | null;
+}
+
+// --- System Power Control (Windows shutdown.exe) ------------------------------
+
+export type SystemPowerAction = 'shutdown' | 'restart' | 'signout';
+
+export interface SystemPowerResult {
+  ok: boolean;
+  action: SystemPowerAction;
+  message: string;
+  timestamp: string;
+}
+
 export interface MinerStatus {
   state: 'running' | 'stopped' | 'starting' | 'stopping';
   running: boolean;

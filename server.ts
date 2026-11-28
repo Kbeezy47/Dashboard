@@ -17,6 +17,20 @@ import {
   GpuPowerError,
 } from './services/gpuPower';
 import {
+  initGpuClocks,
+  getGpuClockStatus,
+  setGpuClock,
+  resetGpuClock,
+  setMemoryClock,
+  resetMemoryClock,
+  GpuClockError,
+} from './services/gpuClocks';
+import {
+  executeSystemPowerAction,
+  isSystemPowerAction,
+  SystemControlError,
+} from './services/systemControl';
+import {
   fetchKryptexPoolSplit,
   normalizePoolBalance,
   DEFAULT_PAYOUT_THRESHOLD,
@@ -384,6 +398,7 @@ async function startServer() {
   // Prime GPU power state (admin check, hardware limits, persisted config)
   // and start the Auto-Thermal loop before any network-backed work.
   await initGpuPower();
+  await initGpuClocks();
 
   // Local file, so this is ready before the network-backed wallet and pool
   // fetches (and before Telegram, which may block on an interactive login).
@@ -1074,6 +1089,90 @@ app.post('/api/gpu/auto-thermal', requireLocal, async (req: Request, res: Respon
     res.json(await updateAutoThermal(config));
   } catch (err) {
     handleGpuPowerError(res, err);
+  }
+});
+
+// --- GPU & Memory Clock Control (nvidia-smi -lgc / -lmc) ----------------------
+function handleGpuClockError(res: Response, err: unknown): void {
+  if (err instanceof GpuClockError) {
+    res.status(err.status).json({ error: err.message });
+    return;
+  }
+  console.error('GPU clock control error:', err);
+  res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+}
+
+app.get('/api/gpu/clocks', async (_req: Request, res: Response) => {
+  try {
+    res.json(await getGpuClockStatus());
+  } catch (err) {
+    console.error('Failed to read GPU clock status:', err);
+    res.status(503).json({ error: 'Unable to query GPU clock status.' });
+  }
+});
+
+app.post('/api/gpu/clocks/gpu', requireLocal, async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as { mhz?: unknown; mode?: unknown };
+  if (typeof body.mhz !== 'number' || !Number.isFinite(body.mhz)) {
+    res.status(400).json({ error: 'A finite "mhz" value is required.' });
+    return;
+  }
+  try {
+    res.json(await setGpuClock(body.mhz, body.mode));
+  } catch (err) {
+    handleGpuClockError(res, err);
+  }
+});
+
+app.post('/api/gpu/clocks/gpu/reset', requireLocal, async (_req: Request, res: Response) => {
+  try {
+    res.json(await resetGpuClock());
+  } catch (err) {
+    handleGpuClockError(res, err);
+  }
+});
+
+app.post('/api/gpu/clocks/memory', requireLocal, async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as { mhz?: unknown; mode?: unknown };
+  if (typeof body.mhz !== 'number' || !Number.isFinite(body.mhz)) {
+    res.status(400).json({ error: 'A finite "mhz" value is required.' });
+    return;
+  }
+  try {
+    res.json(await setMemoryClock(body.mhz, body.mode));
+  } catch (err) {
+    handleGpuClockError(res, err);
+  }
+});
+
+app.post('/api/gpu/clocks/memory/reset', requireLocal, async (_req: Request, res: Response) => {
+  try {
+    res.json(await resetMemoryClock());
+  } catch (err) {
+    handleGpuClockError(res, err);
+  }
+});
+
+// --- System Power Control (Power Off / Restart / Sign Out) --------------------
+app.post('/api/system/power', requireLocal, async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as { action?: unknown; confirm?: unknown };
+  if (body.confirm !== true) {
+    res.status(400).json({ error: 'Explicit confirmation ("confirm": true) is required.' });
+    return;
+  }
+  if (!isSystemPowerAction(body.action)) {
+    res.status(400).json({ error: 'Invalid system action. Must be "shutdown", "restart", or "signout".' });
+    return;
+  }
+  try {
+    res.json(await executeSystemPowerAction(body.action));
+  } catch (err) {
+    if (err instanceof SystemControlError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    console.error('System power control error:', err);
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
 

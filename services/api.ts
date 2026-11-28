@@ -1,4 +1,18 @@
-import { DashboardData, MiningStats, WalletBalance, PoolBalance, PriceData, Timeframe, GpuPowerStatus, AutoThermalConfig, MinerStatus } from '../types';
+import {
+  DashboardData,
+  MiningStats,
+  WalletBalance,
+  PoolBalance,
+  PriceData,
+  Timeframe,
+  GpuPowerStatus,
+  AutoThermalConfig,
+  GpuClockStatus,
+  ClockLockMode,
+  SystemPowerAction,
+  SystemPowerResult,
+  MinerStatus,
+} from '../types';
 
 export const fetchDashboardData = async (): Promise<DashboardData> => {
   const response = await fetch('/api/dashboard');
@@ -213,18 +227,16 @@ export const fetchPriceData = async (timeframe: Timeframe = '24h'): Promise<Pric
   return response.json();
 };
 
-// --- GPU Power Control (nvidia-smi) -------------------------------------------
+// --- Shared JSON POST helper --------------------------------------------------
 
-// POST helper that surfaces the server's error message (e.g. the 403 admin
-// warning) instead of a generic "request failed" string.
-async function postGpuPower<T>(url: string, body: unknown): Promise<T> {
+async function postJson<T>(url: string, body?: unknown, label = 'Request'): Promise<T> {
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (!response.ok) {
-    let message = `GPU power request failed (${response.status})`;
+    let message = `${label} failed (${response.status})`;
     try {
       const payload = (await response.json()) as { error?: string };
       if (payload?.error) message = payload.error;
@@ -236,6 +248,8 @@ async function postGpuPower<T>(url: string, body: unknown): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+// --- GPU Power Control (nvidia-smi) -------------------------------------------
+
 export const fetchGpuPowerStatus = async (): Promise<GpuPowerStatus> => {
   const response = await fetch('/api/gpu/power');
   if (!response.ok) {
@@ -245,41 +259,64 @@ export const fetchGpuPowerStatus = async (): Promise<GpuPowerStatus> => {
 };
 
 export const updateGpuPowerLimit = (watts: number): Promise<GpuPowerStatus> =>
-  postGpuPower<GpuPowerStatus>('/api/gpu/power', { watts });
+  postJson<GpuPowerStatus>('/api/gpu/power', { watts }, 'GPU power request');
 
 export const updateGpuAutoThermal = (
   config: Partial<AutoThermalConfig>,
 ): Promise<GpuPowerStatus> =>
-  postGpuPower<GpuPowerStatus>('/api/gpu/auto-thermal', config);
+  postJson<GpuPowerStatus>('/api/gpu/auto-thermal', config, 'Auto-Thermal request');
 
+// --- GPU Clock Control (nvidia-smi -lgc / -lmc) -------------------------------
 
-  // --- Miner Start/Stop Control -------------------------------------------------
-
-async function postMinerControl(url: string): Promise<MinerStatus> {
-  const response = await fetch(url, { method: 'POST' });
+export const fetchGpuClockStatus = async (): Promise<GpuClockStatus> => {
+  const response = await fetch('/api/gpu/clocks');
   if (!response.ok) {
-    let message = `Miner control request failed (${response.status})`;
-    try {
-      const payload = (await response.json()) as { error?: string };
-      if (payload?.error) message = payload.error;
-    } catch {
-      // Keep status-based message.
-    }
-    throw new Error(message);
+    throw new Error('Failed to fetch GPU clock status');
   }
-  return response.json() as Promise<MinerStatus>;
-}
+  return response.json();
+};
+
+export const updateGpuClock = (
+  mhz: number,
+  mode: ClockLockMode = 'cap',
+): Promise<GpuClockStatus> =>
+  postJson<GpuClockStatus>('/api/gpu/clocks/gpu', { mhz, mode }, 'GPU clock request');
+
+export const resetGpuClock = (): Promise<GpuClockStatus> =>
+  postJson<GpuClockStatus>('/api/gpu/clocks/gpu/reset', {}, 'GPU clock reset');
+
+export const updateMemoryClock = (
+  mhz: number,
+  mode: ClockLockMode = 'cap',
+): Promise<GpuClockStatus> =>
+  postJson<GpuClockStatus>('/api/gpu/clocks/memory', { mhz, mode }, 'Memory clock request');
+
+export const resetMemoryClock = (): Promise<GpuClockStatus> =>
+  postJson<GpuClockStatus>('/api/gpu/clocks/memory/reset', {}, 'Memory clock reset');
+
+// --- System Power Control (Power Off / Restart / Sign Out) --------------------
+
+export const triggerSystemPowerAction = (
+  action: SystemPowerAction,
+): Promise<SystemPowerResult> =>
+  postJson<SystemPowerResult>(
+    '/api/system/power',
+    { action, confirm: true },
+    'System power request',
+  );
+
+// --- Miner Start/Stop Control -------------------------------------------------
 
 export const fetchMinerStatus = async (): Promise<MinerStatus> => {
   const response = await fetch('/api/miner/status');
   if (!response.ok) {
     throw new Error('Failed to fetch miner status');
   }
-  return response.json() as Promise<MinerStatus>;
+  return response.json();
 };
 
 export const startMiner = (): Promise<MinerStatus> =>
-  postMinerControl('/api/miner/start');
+  postJson<MinerStatus>('/api/miner/start', undefined, 'Miner start');
 
 export const stopMiner = (): Promise<MinerStatus> =>
-  postMinerControl('/api/miner/stop');
+  postJson<MinerStatus>('/api/miner/stop', undefined, 'Miner stop');
