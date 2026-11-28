@@ -19,12 +19,18 @@ import {
 import {
   initGpuClocks,
   getGpuClockStatus,
-  setGpuClock,
-  resetGpuClock,
-  setMemoryClock,
-  resetMemoryClock,
+  setGpuClockOffset,
+  resetGpuClockOffset,
+  setMemoryClockOffset,
+  resetMemoryClockOffset,
+  resetAllClockOffsets,
   GpuClockError,
 } from './services/gpuClocks';
+import {
+  getBridgeStatus,
+  startBridge,
+  stopBridge,
+} from './services/bridgeControl';
 import {
   executeSystemPowerAction,
   isSystemPowerAction,
@@ -1092,7 +1098,7 @@ app.post('/api/gpu/auto-thermal', requireLocal, async (req: Request, res: Respon
   }
 });
 
-// --- GPU & Memory Clock Control (nvidia-smi -lgc / -lmc) ----------------------
+// --- GPU & Memory Clock Offset Control (NVML — MSI Afterburner style) ---------
 function handleGpuClockError(res: Response, err: unknown): void {
   if (err instanceof GpuClockError) {
     res.status(err.status).json({ error: err.message });
@@ -1112,13 +1118,13 @@ app.get('/api/gpu/clocks', async (_req: Request, res: Response) => {
 });
 
 app.post('/api/gpu/clocks/gpu', requireLocal, async (req: Request, res: Response) => {
-  const body = (req.body ?? {}) as { mhz?: unknown; mode?: unknown };
-  if (typeof body.mhz !== 'number' || !Number.isFinite(body.mhz)) {
-    res.status(400).json({ error: 'A finite "mhz" value is required.' });
+  const body = (req.body ?? {}) as { offsetMHz?: unknown };
+  if (typeof body.offsetMHz !== 'number' || !Number.isFinite(body.offsetMHz)) {
+    res.status(400).json({ error: 'A finite "offsetMHz" value is required.' });
     return;
   }
   try {
-    res.json(await setGpuClock(body.mhz, body.mode));
+    res.json(await setGpuClockOffset(body.offsetMHz));
   } catch (err) {
     handleGpuClockError(res, err);
   }
@@ -1126,20 +1132,20 @@ app.post('/api/gpu/clocks/gpu', requireLocal, async (req: Request, res: Response
 
 app.post('/api/gpu/clocks/gpu/reset', requireLocal, async (_req: Request, res: Response) => {
   try {
-    res.json(await resetGpuClock());
+    res.json(await resetGpuClockOffset());
   } catch (err) {
     handleGpuClockError(res, err);
   }
 });
 
 app.post('/api/gpu/clocks/memory', requireLocal, async (req: Request, res: Response) => {
-  const body = (req.body ?? {}) as { mhz?: unknown; mode?: unknown };
-  if (typeof body.mhz !== 'number' || !Number.isFinite(body.mhz)) {
-    res.status(400).json({ error: 'A finite "mhz" value is required.' });
+  const body = (req.body ?? {}) as { offsetMHz?: unknown };
+  if (typeof body.offsetMHz !== 'number' || !Number.isFinite(body.offsetMHz)) {
+    res.status(400).json({ error: 'A finite "offsetMHz" value is required.' });
     return;
   }
   try {
-    res.json(await setMemoryClock(body.mhz, body.mode));
+    res.json(await setMemoryClockOffset(body.offsetMHz));
   } catch (err) {
     handleGpuClockError(res, err);
   }
@@ -1147,7 +1153,15 @@ app.post('/api/gpu/clocks/memory', requireLocal, async (req: Request, res: Respo
 
 app.post('/api/gpu/clocks/memory/reset', requireLocal, async (_req: Request, res: Response) => {
   try {
-    res.json(await resetMemoryClock());
+    res.json(await resetMemoryClockOffset());
+  } catch (err) {
+    handleGpuClockError(res, err);
+  }
+});
+
+app.post('/api/gpu/clocks/reset', requireLocal, async (_req: Request, res: Response) => {
+  try {
+    res.json(await resetAllClockOffsets());
   } catch (err) {
     handleGpuClockError(res, err);
   }
@@ -1173,6 +1187,63 @@ app.post('/api/system/power', requireLocal, async (req: Request, res: Response) 
     }
     console.error('System power control error:', err);
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
+// --- App Kill Switch (gracefully terminates the dashboard server process) -----
+let requestAppShutdown: (() => Promise<void>) | null = null;
+
+app.post('/api/system/kill-app', requireLocal, (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as { confirm?: unknown };
+  if (body.confirm !== true) {
+    res.status(400).json({ error: 'Explicit confirmation ("confirm": true) is required.' });
+    return;
+  }
+  res.json({
+    ok: true,
+    message: 'Dashboard server is shutting down…',
+    timestamp: new Date().toISOString(),
+  });
+  setTimeout(() => {
+    if (requestAppShutdown) {
+      void requestAppShutdown();
+    } else {
+      process.exit(0);
+    }
+  }, 350);
+});
+
+// --- Coding Agent API Bridge Control (start_bridge.ps1 / agent_bridge.py) -----
+app.get('/api/bridge/status', async (_req: Request, res: Response) => {
+  try {
+    res.json(await getBridgeStatus());
+  } catch (err) {
+    console.error('Failed to query API bridge status:', err);
+    res.status(503).json({
+      error: err instanceof Error ? err.message : 'Unable to query API bridge status.',
+    });
+  }
+});
+
+app.post('/api/bridge/start', requireLocal, async (_req: Request, res: Response) => {
+  try {
+    res.json(await startBridge());
+  } catch (err) {
+    console.error('Failed to start API bridge:', err);
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to start API bridge.',
+    });
+  }
+});
+
+app.post('/api/bridge/stop', requireLocal, async (_req: Request, res: Response) => {
+  try {
+    res.json(await stopBridge());
+  } catch (err) {
+    console.error('Failed to stop API bridge:', err);
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to stop API bridge.',
+    });
   }
 });
 
@@ -1251,21 +1322,28 @@ async function setupViteOrStatic() {
     console.log('');
   });
 
+  let shuttingDown = false;
   const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log('\nClosing server and releasing port...');
-    
+
+    setTimeout(() => {
+      console.log('Force exiting.');
+      process.exit(0);
+    }, 1500).unref();
+
     if (vite) {
-      await vite.close();
+      await vite.close().catch(() => undefined);
     }
 
     server.close(() => {
       console.log('Port released. Exiting.');
       process.exit(0);
     });
-    
-    setTimeout(() => process.exit(1), 5000);
   };
 
+  requestAppShutdown = shutdown;
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
 }

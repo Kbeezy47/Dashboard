@@ -8,9 +8,10 @@ import {
   GpuPowerStatus,
   AutoThermalConfig,
   GpuClockStatus,
-  ClockLockMode,
   SystemPowerAction,
   SystemPowerResult,
+  AppShutdownResult,
+  BridgeStatus,
   MinerStatus,
 } from '../types';
 
@@ -266,7 +267,7 @@ export const updateGpuAutoThermal = (
 ): Promise<GpuPowerStatus> =>
   postJson<GpuPowerStatus>('/api/gpu/auto-thermal', config, 'Auto-Thermal request');
 
-// --- GPU Clock Control (nvidia-smi -lgc / -lmc) -------------------------------
+// --- GPU Clock Offset Control (NVML — MSI Afterburner style) ------------------
 
 export const fetchGpuClockStatus = async (): Promise<GpuClockStatus> => {
   const response = await fetch('/api/gpu/clocks');
@@ -276,25 +277,22 @@ export const fetchGpuClockStatus = async (): Promise<GpuClockStatus> => {
   return response.json();
 };
 
-export const updateGpuClock = (
-  mhz: number,
-  mode: ClockLockMode = 'cap',
-): Promise<GpuClockStatus> =>
-  postJson<GpuClockStatus>('/api/gpu/clocks/gpu', { mhz, mode }, 'GPU clock request');
+export const updateGpuClockOffset = (offsetMHz: number): Promise<GpuClockStatus> =>
+  postJson<GpuClockStatus>('/api/gpu/clocks/gpu', { offsetMHz }, 'Core clock offset request');
 
 export const resetGpuClock = (): Promise<GpuClockStatus> =>
-  postJson<GpuClockStatus>('/api/gpu/clocks/gpu/reset', {}, 'GPU clock reset');
+  postJson<GpuClockStatus>('/api/gpu/clocks/gpu/reset', {}, 'Core clock reset');
 
-export const updateMemoryClock = (
-  mhz: number,
-  mode: ClockLockMode = 'cap',
-): Promise<GpuClockStatus> =>
-  postJson<GpuClockStatus>('/api/gpu/clocks/memory', { mhz, mode }, 'Memory clock request');
+export const updateMemoryClockOffset = (offsetMHz: number): Promise<GpuClockStatus> =>
+  postJson<GpuClockStatus>('/api/gpu/clocks/memory', { offsetMHz }, 'Memory clock offset request');
 
 export const resetMemoryClock = (): Promise<GpuClockStatus> =>
   postJson<GpuClockStatus>('/api/gpu/clocks/memory/reset', {}, 'Memory clock reset');
 
-// --- System Power Control (Power Off / Restart / Sign Out) --------------------
+export const resetAllGpuClocks = (): Promise<GpuClockStatus> =>
+  postJson<GpuClockStatus>('/api/gpu/clocks/reset', {}, 'GPU clock reset all');
+
+// --- System Power Control & App Kill Switch -----------------------------------
 
 export const triggerSystemPowerAction = (
   action: SystemPowerAction,
@@ -304,6 +302,29 @@ export const triggerSystemPowerAction = (
     { action, confirm: true },
     'System power request',
   );
+
+export const killDashboardApp = (): Promise<AppShutdownResult> =>
+  postJson<AppShutdownResult>(
+    '/api/system/kill-app',
+    { confirm: true },
+    'App kill switch',
+  );
+
+// --- Coding Agent API Bridge Control ------------------------------------------
+
+export const fetchBridgeStatus = async (): Promise<BridgeStatus> => {
+  const response = await fetch('/api/bridge/status');
+  if (!response.ok) {
+    throw new Error('Failed to fetch API bridge status');
+  }
+  return response.json();
+};
+
+export const startBridge = (): Promise<BridgeStatus> =>
+  postJson<BridgeStatus>('/api/bridge/start', undefined, 'API bridge start');
+
+export const stopBridge = (): Promise<BridgeStatus> =>
+  postJson<BridgeStatus>('/api/bridge/stop', undefined, 'API bridge stop');
 
 // --- Miner Start/Stop Control -------------------------------------------------
 

@@ -167,27 +167,23 @@ export interface GpuPowerStatus {
   lastActionAt: string | null;
 }
 
-// --- GPU Clock Control (nvidia-smi -lgc / -lmc) -------------------------------
-
-export type ClockLockMode = 'cap' | 'lock';
-
-export interface ClockLockState {
-  mode: ClockLockMode;
-  minMHz: number;
-  maxMHz: number;
-}
+// --- GPU Clock Offset Control (NVML — MSI Afterburner style) ------------------
 
 export interface GpuClockStatus {
   supported: boolean;
+  offsetSupported: boolean;
   isAdmin: boolean;
+  pstate: number | null;
   currentGpuClockMHz: number | null;
-  maxGpuClockMHz: number;
-  minGpuClockMHz: number;
+  baseMaxGpuClockMHz: number;
+  gpuOffsetMHz: number;
+  minGpuOffsetMHz: number;
+  maxGpuOffsetMHz: number;
   currentMemClockMHz: number | null;
-  maxMemClockMHz: number;
-  minMemClockMHz: number;
-  gpuClockLock: ClockLockState | null;
-  memClockLock: ClockLockState | null;
+  baseMaxMemClockMHz: number;
+  memOffsetMHz: number;
+  minMemOffsetMHz: number;
+  maxMemOffsetMHz: number;
   lastAction: string | null;
   lastActionAt: string | null;
 }
@@ -201,6 +197,25 @@ export interface SystemPowerResult {
   action: SystemPowerAction;
   message: string;
   timestamp: string;
+}
+
+export interface AppShutdownResult {
+  ok: boolean;
+  message: string;
+  timestamp: string;
+}
+
+// --- Coding Agent API Bridge Control ------------------------------------------
+
+export interface BridgeStatus {
+  state: 'running' | 'stopped' | 'starting' | 'stopping';
+  running: boolean;
+  pid: number | null;
+  wrapperPid: number | null;
+  port: number;
+  startedAt: string | null;
+  uptimeSeconds: number | null;
+  error?: string | null;
 }
 
 export interface MinerStatus {
