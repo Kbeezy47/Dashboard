@@ -166,3 +166,12 @@ export interface GpuPowerStatus {
   lastAction: string | null;
   lastActionAt: string | null;
 }
+
+export interface MinerStatus {
+  state: 'running' | 'stopped' | 'starting' | 'stopping';
+  running: boolean;
+  pid: number | null;
+  startedAt: string | null;
+  uptimeSeconds: number | null;
+  error?: string | null;
+}

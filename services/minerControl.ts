@@ -1,0 +1,268 @@
+import { execFile } from 'child_process';
+import { access, writeFile } from 'fs/promises';
+import path from 'path';
+import { promisify } from 'util';
+import { MinerStatus } from '../types';
+
+const execFileAsync = promisify(execFile);
+
+const MINER_EXE =
+  process.env.MINER_EXE || 'C:\\Users\\kbgam\\Documents\\Mining\\krig-miner.exe';
+const MINER_PARSER_SCRIPT =
+  process.env.MINER_PARSER_SCRIPT || 'C:\\Users\\kbgam\\Documents\\Mining\\miner_parser.ps1';
+const MINER_WORK_DIR = path.dirname(MINER_EXE);
+const HASHRATE_FILE = path.join(process.cwd(), 'hashrate.txt');
+
+const STATUS_CACHE_MS = 1_500;
+
+let inFlightAction: 'start' | 'stop' | null = null;
+let cachedStatus: { value: MinerStatus; at: number } | null = null;
+
+function psEscape(value: string): string {
+  return value.replace(/'/g, "''");
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function runPowerShell(command: string, timeout = 12_000): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', command],
+      { windowsHide: true, timeout, maxBuffer: 1024 * 1024 },
+    );
+    return stdout.trim();
+  } catch (err: any) {
+    // If PowerShell wrote valid JSON to stdout before exiting non-zero, use it.
+    const out = typeof err?.stdout === 'string' ? err.stdout.trim() : '';
+    if (out) return out;
+    const detail =
+      (typeof err?.stderr === 'string' && err.stderr.trim().split(/\r?\n/).filter(Boolean).at(-1)) ||
+      (err instanceof Error ? err.message.split(/\r?\n/)[0] : String(err));
+    throw new Error(detail || 'PowerShell execution failed');
+  }
+}
+
+interface ProcessSnapshot {
+  running: boolean;
+  pid: number | null;
+  startedAt: string | null;
+}
+
+async function queryMinerProcess(): Promise<ProcessSnapshot> {
+  const escapedExe = psEscape(MINER_EXE);
+  const command = [
+    `$ErrorActionPreference = 'SilentlyContinue'`,
+    `$p = '${escapedExe}'`,
+    `$hit = Get-CimInstance Win32_Process -Filter "Name = 'krig-miner.exe'" |`,
+    `  Where-Object { (-not $_.ExecutablePath) -or ($_.ExecutablePath -ieq $p) } |`,
+    `  Select-Object -First 1`,
+    `if ($hit) {`,
+    `  $started = if ($hit.CreationDate) { $hit.CreationDate.ToUniversalTime().ToString('o') } else { $null }`,
+    `  @{ running = $true; pid = [int]$hit.ProcessId; startedAt = $started } | ConvertTo-Json -Compress`,
+    `} else {`,
+    `  '{"running":false,"pid":null,"startedAt":null}'`,
+    `}`,
+  ].join('\n');
+
+  const out = await runPowerShell(command);
+  const lastLine = out.split(/\r?\n/).filter(Boolean).at(-1) ?? '{}';
+  const parsed = JSON.parse(lastLine) as Partial<ProcessSnapshot>;
+
+  return {
+    running: Boolean(parsed.running),
+    pid: typeof parsed.pid === 'number' ? parsed.pid : null,
+    startedAt: typeof parsed.startedAt === 'string' ? parsed.startedAt : null,
+  };
+}
+
+function buildStatus(snap: ProcessSnapshot, error?: string | null): MinerStatus {
+  let uptimeSeconds: number | null = null;
+  if (snap.running && snap.startedAt) {
+    const diff = Math.floor((Date.now() - Date.parse(snap.startedAt)) / 1000);
+    if (Number.isFinite(diff) && diff >= 0) {
+      uptimeSeconds = diff;
+    }
+  }
+
+  const state: MinerStatus['state'] =
+    inFlightAction === 'start'
+      ? 'starting'
+      : inFlightAction === 'stop'
+        ? 'stopping'
+        : snap.running
+          ? 'running'
+          : 'stopped';
+
+  return {
+    state,
+    running: snap.running,
+    pid: snap.pid,
+    startedAt: snap.startedAt,
+    uptimeSeconds,
+    error: error ?? null,
+  };
+}
+
+export async function getMinerStatus(forceRefresh = false): Promise<MinerStatus> {
+  if (!forceRefresh && cachedStatus && Date.now() - cachedStatus.at < STATUS_CACHE_MS) {
+    return buildStatus(
+      {
+        running: cachedStatus.value.running,
+        pid: cachedStatus.value.pid,
+        startedAt: cachedStatus.value.startedAt,
+      },
+      cachedStatus.value.error,
+    );
+  }
+
+  try {
+    const snap = await queryMinerProcess();
+    const status = buildStatus(snap);
+    cachedStatus = { value: status, at: Date.now() };
+    return status;
+  } catch (err) {
+    if (cachedStatus) {
+      return cachedStatus.value;
+    }
+    throw err;
+  }
+}
+
+async function killParserProcesses(): Promise<void> {
+  const command = [
+    `$ErrorActionPreference = 'SilentlyContinue'`,
+    `$parsers = Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |`,
+    `  Where-Object { $_.CommandLine -and ($_.CommandLine -like '*miner_parser.ps1*') }`,
+    `foreach ($ps in $parsers) {`,
+    `  Stop-Process -Id $ps.ProcessId -Force`,
+    `}`,
+  ].join('\n');
+
+  await runPowerShell(command).catch(() => undefined);
+}
+
+export async function startMiner(): Promise<MinerStatus> {
+  if (inFlightAction) {
+    throw new Error(`Miner is currently ${inFlightAction === 'start' ? 'starting' : 'stopping'}.`);
+  }
+
+  inFlightAction = 'start';
+  cachedStatus = null;
+
+  try {
+    const existing = await queryMinerProcess();
+    if (existing.running) {
+      inFlightAction = null;
+      const status = buildStatus(existing);
+      cachedStatus = { value: status, at: Date.now() };
+      return status;
+    }
+
+    await access(MINER_PARSER_SCRIPT).catch(() => {
+      throw new Error(`Miner parser script not found at ${MINER_PARSER_SCRIPT}`);
+    });
+
+    await killParserProcesses();
+
+    const escapedScript = psEscape(MINER_PARSER_SCRIPT);
+    const escapedDir = psEscape(MINER_WORK_DIR);
+    const launchCmd = [
+      `$ErrorActionPreference = 'SilentlyContinue'`,
+      `$argsList = @('-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', '${escapedScript}')`,
+      `Start-Process -FilePath 'powershell.exe' -ArgumentList $argsList -WorkingDirectory '${escapedDir}' -WindowStyle Hidden`,
+    ].join('\n');
+
+    await runPowerShell(launchCmd);
+
+    const deadline = Date.now() + 12_000;
+    while (Date.now() < deadline) {
+      await sleep(500);
+      try {
+        const snap = await queryMinerProcess();
+        if (snap.running) {
+          await sleep(600);
+          const confirm = await queryMinerProcess();
+          if (confirm.running) {
+            inFlightAction = null;
+            const status = buildStatus(confirm);
+            cachedStatus = { value: status, at: Date.now() };
+            return status;
+          }
+        }
+      } catch {
+        // Ignore transient query errors while polling startup.
+      }
+    }
+
+    throw new Error('krig-miner.exe did not start within 12 seconds. Check miner_parser.ps1.');
+  } finally {
+    inFlightAction = null;
+  }
+}
+
+export async function stopMiner(): Promise<MinerStatus> {
+  if (inFlightAction) {
+    throw new Error(`Miner is currently ${inFlightAction === 'start' ? 'starting' : 'stopping'}.`);
+  }
+
+  inFlightAction = 'stop';
+  cachedStatus = null;
+
+  try {
+    const escapedExe = psEscape(MINER_EXE);
+    const killCmd = [
+      `$ErrorActionPreference = 'SilentlyContinue'`,
+      `$p = '${escapedExe}'`,
+      `$miners = Get-CimInstance Win32_Process -Filter "Name = 'krig-miner.exe'" |`,
+      `  Where-Object { (-not $_.ExecutablePath) -or ($_.ExecutablePath -ieq $p) }`,
+      `foreach ($m in $miners) {`,
+      `  Stop-Process -Id $m.ProcessId -Force`,
+      `}`,
+      `$parsers = Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |`,
+      `  Where-Object { $_.CommandLine -and ($_.CommandLine -like '*miner_parser.ps1*') }`,
+      `foreach ($ps in $parsers) {`,
+      `  Stop-Process -Id $ps.ProcessId -Force`,
+      `}`,
+    ].join('\n');
+
+    await runPowerShell(killCmd).catch(() => undefined);
+
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
+      await sleep(400);
+      try {
+        const snap = await queryMinerProcess();
+        if (!snap.running) {
+          await writeFile(HASHRATE_FILE, '0 TH/s', 'utf8').catch(() => undefined);
+          inFlightAction = null;
+          const status = buildStatus(snap);
+          cachedStatus = { value: status, at: Date.now() };
+          return status;
+        }
+      } catch {
+        // Ignore transient CIM errors while confirming process exit.
+      }
+    }
+
+    // One final check: if no process is found on the last check, treat as stopped.
+    const finalSnap = await queryMinerProcess().catch(() => ({
+      running: false,
+      pid: null,
+      startedAt: null,
+    }));
+    if (!finalSnap.running) {
+      await writeFile(HASHRATE_FILE, '0 TH/s', 'utf8').catch(() => undefined);
+      inFlightAction = null;
+      const status = buildStatus(finalSnap);
+      cachedStatus = { value: status, at: Date.now() };
+      return status;
+    }
+
+    throw new Error('krig-miner.exe is still running after stop attempt.');
+  } finally {
+    inFlightAction = null;
+  }
+}

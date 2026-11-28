@@ -1,4 +1,4 @@
-import { DashboardData, MiningStats, WalletBalance, PoolBalance, PriceData, Timeframe, GpuPowerStatus, AutoThermalConfig } from '../types';
+import { DashboardData, MiningStats, WalletBalance, PoolBalance, PriceData, Timeframe, GpuPowerStatus, AutoThermalConfig, MinerStatus } from '../types';
 
 export const fetchDashboardData = async (): Promise<DashboardData> => {
   const response = await fetch('/api/dashboard');
@@ -251,3 +251,35 @@ export const updateGpuAutoThermal = (
   config: Partial<AutoThermalConfig>,
 ): Promise<GpuPowerStatus> =>
   postGpuPower<GpuPowerStatus>('/api/gpu/auto-thermal', config);
+
+
+  // --- Miner Start/Stop Control -------------------------------------------------
+
+async function postMinerControl(url: string): Promise<MinerStatus> {
+  const response = await fetch(url, { method: 'POST' });
+  if (!response.ok) {
+    let message = `Miner control request failed (${response.status})`;
+    try {
+      const payload = (await response.json()) as { error?: string };
+      if (payload?.error) message = payload.error;
+    } catch {
+      // Keep status-based message.
+    }
+    throw new Error(message);
+  }
+  return response.json() as Promise<MinerStatus>;
+}
+
+export const fetchMinerStatus = async (): Promise<MinerStatus> => {
+  const response = await fetch('/api/miner/status');
+  if (!response.ok) {
+    throw new Error('Failed to fetch miner status');
+  }
+  return response.json() as Promise<MinerStatus>;
+};
+
+export const startMiner = (): Promise<MinerStatus> =>
+  postMinerControl('/api/miner/start');
+
+export const stopMiner = (): Promise<MinerStatus> =>
+  postMinerControl('/api/miner/stop');

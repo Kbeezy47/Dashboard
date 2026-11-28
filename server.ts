@@ -24,6 +24,11 @@ import {
 } from './services/poolBalance';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
+import {
+  getMinerStatus,
+  startMiner,
+  stopMiner,
+} from './services/minerControl';
 
 // --- PRL Price Data (CoinGecko) ---
 const COINGECKO_API = 'https://api.coingecko.com/api/v3';
@@ -1069,6 +1074,44 @@ app.post('/api/gpu/auto-thermal', requireLocal, async (req: Request, res: Respon
     res.json(await updateAutoThermal(config));
   } catch (err) {
     handleGpuPowerError(res, err);
+  }
+});
+
+// --- Miner Start/Stop Control (krig-miner.exe via miner_parser.ps1) -----------
+app.get('/api/miner/status', async (_req: Request, res: Response) => {
+  try {
+    res.json(await getMinerStatus());
+  } catch (err) {
+    console.error('Failed to query miner status:', err);
+    res.status(503).json({
+      error: err instanceof Error ? err.message : 'Unable to query miner status.',
+    });
+  }
+});
+
+app.post('/api/miner/start', requireLocal, async (_req: Request, res: Response) => {
+  try {
+    const status = await startMiner();
+    await refreshHashrateFromFile();
+    res.json(status);
+  } catch (err) {
+    console.error('Failed to start miner:', err);
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to start miner.',
+    });
+  }
+});
+
+app.post('/api/miner/stop', requireLocal, async (_req: Request, res: Response) => {
+  try {
+    const status = await stopMiner();
+    await refreshHashrateFromFile();
+    res.json(status);
+  } catch (err) {
+    console.error('Failed to stop miner:', err);
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to stop miner.',
+    });
   }
 });
 

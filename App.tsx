@@ -1,16 +1,40 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { DashboardData, MiningStats, WalletBalance, PriceData, Timeframe } from './types';
-import { fetchDashboardData, fetchMinerData, fetchWalletBalance, fetchPriceData } from './services/api';
+import { DashboardData, MiningStats, WalletBalance, PriceData, Timeframe, MinerStatus } from './types';
+import {
+  fetchDashboardData,
+  fetchMinerData,
+  fetchWalletBalance,
+  fetchPriceData,
+  fetchMinerStatus,
+} from './services/api';
 import Header from './components/Header';
 import SystemInfoPanel from './components/SystemInfoPanel';
 import MiningStatsPanel from './components/MiningStatsPanel';
 import WalletBalancePanel from './components/WalletBalancePanel';
 import PriceChart from './components/PriceChart';
-import { RefreshCw, AlertCircle } from 'lucide-react';
+import MinerControl from './components/MinerControl';
+import { RefreshCw, AlertCircle, Cpu, Pickaxe, Wallet, LayoutGrid } from 'lucide-react';
+
+type TabId = 'hardware' | 'mining' | 'wallet' | 'all';
+
+const TAB_STORAGE_KEY = 'dashboard-active-tab';
+
+function loadInitialTab(): TabId {
+  try {
+    const saved = localStorage.getItem(TAB_STORAGE_KEY);
+    if (saved === 'hardware' || saved === 'mining' || saved === 'wallet') {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors in private browsing.
+  }
+  return 'hardware';
+}
 
 const App: React.FC = () => {
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
   const [miningData, setMiningData] = useState<MiningStats | null>(null);
+  const [minerStatus, setMinerStatus] = useState<MinerStatus | null>(null);
   const [walletData, setWalletData] = useState<WalletBalance | null>(null);
   const [priceData, setPriceData] = useState<PriceData | null>(null);
   const [priceLoading, setPriceLoading] = useState<boolean>(true);
@@ -18,6 +42,27 @@ const App: React.FC = () => {
   const [timeframe, setTimeframe] = useState<Timeframe>('24h');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [activeTab, setActiveTab] = useState<TabId>(loadInitialTab);
+
+  const selectTab = (tab: TabId) => {
+    setActiveTab(tab);
+    try {
+      if (tab !== 'all') localStorage.setItem(TAB_STORAGE_KEY, tab);
+    } catch {
+      // Ignore storage errors.
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const refreshMiningNow = useCallback(async () => {
+    try {
+      const [stats, status] = await Promise.all([fetchMinerData(), fetchMinerStatus()]);
+      setMiningData(stats);
+      setMinerStatus(status);
+    } catch (err) {
+      console.error('Failed to refresh mining data:', err);
+    }
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -31,7 +76,7 @@ const App: React.FC = () => {
         }
       } catch (err) {
         if (isMounted) {
-          setError("Failed to fetch hardware data. Please ensure the backend server is running.");
+          setError('Failed to fetch hardware data. Please ensure the backend server is running.');
           console.error(err);
         }
       } finally {
@@ -44,43 +89,62 @@ const App: React.FC = () => {
     const fetchMining = async () => {
       try {
         const data = await fetchMinerData();
-        if (isMounted) {
-          setMiningData(data);
-        }
+        if (isMounted) setMiningData(data);
       } catch (err) {
         console.error('Failed to fetch mining stats:', err);
       }
     };
 
-    // The server caches the explorer result, so this only reads cached state.
+    const fetchStatus = async () => {
+      try {
+        const status = await fetchMinerStatus();
+        if (isMounted) setMinerStatus(status);
+      } catch (err) {
+        console.error('Failed to fetch miner status:', err);
+      }
+    };
+
     const fetchWallet = async () => {
       try {
         const data = await fetchWalletBalance();
-        if (isMounted) {
-          setWalletData(data);
-        }
+        if (isMounted) setWalletData(data);
       } catch (err) {
         console.error('Failed to fetch local wallet balance:', err);
       }
     };
 
-    fetchData(); // Initial fetch
-    fetchMining(); // Initial mining fetch
-    fetchWallet(); // Initial wallet fetch
-    const intervalId = setInterval(fetchData, 1000); // Poll every 1s per Rainmeter Update=1000
-    const miningIntervalId = setInterval(fetchMining, 5000); // Poll mining stats every 5s
-    const walletIntervalId = setInterval(fetchWallet, 15000); // Poll wallet balance every 15s
+    const refreshAll = () => {
+      fetchData();
+      fetchMining();
+      fetchStatus();
+      fetchWallet();
+    };
+
+    refreshAll();
+    const intervalId = setInterval(fetchData, 1000);
+    const miningIntervalId = setInterval(() => {
+      fetchMining();
+      fetchStatus();
+    }, 5000);
+    const walletIntervalId = setInterval(fetchWallet, 15000);
+
+    // Refresh immediately when resuming the PWA on iPhone.
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshAll();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       isMounted = false;
       clearInterval(intervalId);
       clearInterval(miningIntervalId);
       clearInterval(walletIntervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 
-  // PRL price history is fetched separately so a slow upstream never blocks
-  // the hardware telemetry loop above.
   const loadPriceData = useCallback(async (tf: Timeframe) => {
     setPriceLoading(true);
     try {
@@ -96,15 +160,58 @@ const App: React.FC = () => {
 
   useEffect(() => {
     loadPriceData(timeframe);
-    // CoinGecko data only moves every few minutes, so a 60s poll is plenty.
     const priceIntervalId = setInterval(() => loadPriceData(timeframe), 60_000);
     return () => clearInterval(priceIntervalId);
   }, [timeframe, loadPriceData]);
 
+  const handleMinerStatusChange = (next: MinerStatus) => {
+    setMinerStatus(next);
+    refreshMiningNow();
+  };
+
+  const mobileTabs: { id: Exclude<TabId, 'all'>; label: string; icon: React.ReactNode }[] = [
+    { id: 'hardware', label: 'Hardware', icon: <Cpu className="w-5 h-5" /> },
+    { id: 'mining', label: 'Mining', icon: <Pickaxe className="w-5 h-5" /> },
+    { id: 'wallet', label: 'Wallet', icon: <Wallet className="w-5 h-5" /> },
+  ];
+
+  const desktopTabs: { id: TabId; label: string; icon: React.ReactNode }[] = [
+    ...mobileTabs,
+    { id: 'all', label: 'All', icon: <LayoutGrid className="w-4 h-4" /> },
+  ];
+
+  // Mobile always displays a single focused tab (falls back to hardware if desktop selected 'all').
+  const mobileActiveTab: Exclude<TabId, 'all'> = activeTab === 'all' ? 'hardware' : activeTab;
+
   return (
     <div className="min-h-screen bg-[#121212] text-white font-sans antialiased selection:bg-green-500 selection:text-black">
       <Header />
-      <main className="container mx-auto p-4 sm:p-6 lg:p-8 max-w-7xl">
+      <main className="container mx-auto p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 max-w-7xl">
+        {/* Desktop tab switcher */}
+        <div className="hidden md:flex items-center gap-2 mb-6">
+          {desktopTabs.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => selectTab(tab.id)}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors border ${
+                  isActive
+                    ? 'bg-green-500/15 text-green-400 border-green-500/40'
+                    : 'bg-[#18181b] text-neutral-400 border-neutral-800 hover:text-white hover:border-neutral-700'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+                {tab.id === 'mining' && minerStatus?.running && (
+                  <span className="w-2 h-2 rounded-full bg-green-400" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
         {loading ? (
           <div className="flex flex-col justify-center items-center h-80 space-y-4">
             <RefreshCw className="w-8 h-8 text-green-400 animate-spin" />
@@ -131,18 +238,58 @@ const App: React.FC = () => {
           </div>
         ) : dashboardData ? (
           <div className="space-y-8">
-            <SystemInfoPanel data={dashboardData} />
-            <MiningStatsPanel data={miningData} />
-            <WalletBalancePanel wallet={walletData} mining={miningData} />
-            <PriceChart
-              data={priceData}
-              loading={priceLoading}
-              error={priceError}
-              onTimeframeChange={setTimeframe}
-            />
+            <div className={activeTab === 'all' || mobileActiveTab === 'hardware' ? 'block' : 'hidden'}>
+              <SystemInfoPanel data={dashboardData} />
+            </div>
+
+            <div className={activeTab === 'all' || mobileActiveTab === 'mining' ? 'space-y-6' : 'hidden'}>
+              <MinerControl status={minerStatus} onStatusChange={handleMinerStatusChange} />
+              <MiningStatsPanel data={miningData} />
+            </div>
+
+            <div className={activeTab === 'all' || mobileActiveTab === 'wallet' ? 'space-y-8' : 'hidden'}>
+              <WalletBalancePanel wallet={walletData} mining={miningData} />
+              <PriceChart
+                data={priceData}
+                loading={priceLoading}
+                error={priceError}
+                onTimeframeChange={setTimeframe}
+              />
+            </div>
           </div>
         ) : null}
       </main>
+
+      {/* Mobile bottom tab bar */}
+      <nav
+        aria-label="Primary navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-[#121212]/95 backdrop-blur-md border-t border-neutral-800"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+      >
+        <div className="grid grid-cols-3 h-16">
+          {mobileTabs.map((tab) => {
+            const isActive = mobileActiveTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => selectTab(tab.id)}
+                className={`flex flex-col items-center justify-center gap-1 transition-colors ${
+                  isActive ? 'text-green-400' : 'text-neutral-500 active:text-neutral-300'
+                }`}
+              >
+                <span className="relative">
+                  {tab.icon}
+                  {tab.id === 'mining' && minerStatus?.running && (
+                    <span className="absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full bg-green-400 ring-2 ring-[#121212]" />
+                  )}
+                </span>
+                <span className="text-[11px] font-medium">{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 };
