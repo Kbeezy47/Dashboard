@@ -1,16 +1,26 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { DashboardData, MiningStats, WalletBalance, PriceData, Timeframe, MinerStatus } from './types';
+import {
+  DashboardData,
+  MiningStats,
+  WalletBalance,
+  PriceData,
+  Timeframe,
+  MinerStatus,
+  BridgeStatus,
+} from './types';
 import {
   fetchDashboardData,
   fetchMinerData,
   fetchWalletBalance,
   fetchPriceData,
   fetchMinerStatus,
+  fetchBridgeStatus,
 } from './services/api';
 import Header from './components/Header';
 import SystemInfoPanel from './components/SystemInfoPanel';
 import GpuClockControl from './components/GpuClockControl';
 import GpuPowerControl from './components/GpuPowerControl';
+import BridgeControl from './components/BridgeControl';
 import SystemControlPanel from './components/SystemControlPanel';
 import MiningStatsPanel from './components/MiningStatsPanel';
 import WalletBalancePanel from './components/WalletBalancePanel';
@@ -19,6 +29,7 @@ import MinerControl from './components/MinerControl';
 import {
   RefreshCw,
   AlertCircle,
+  OctagonX,
   Cpu,
   SlidersHorizontal,
   Pickaxe,
@@ -51,6 +62,7 @@ const App: React.FC = () => {
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
   const [miningData, setMiningData] = useState<MiningStats | null>(null);
   const [minerStatus, setMinerStatus] = useState<MinerStatus | null>(null);
+  const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus | null>(null);
   const [walletData, setWalletData] = useState<WalletBalance | null>(null);
   const [priceData, setPriceData] = useState<PriceData | null>(null);
   const [priceLoading, setPriceLoading] = useState<boolean>(true);
@@ -58,6 +70,7 @@ const App: React.FC = () => {
   const [timeframe, setTimeframe] = useState<Timeframe>('24h');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [appKilled, setAppKilled] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<TabId>(loadInitialTab);
 
   const selectTab = (tab: TabId) => {
@@ -81,6 +94,7 @@ const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (appKilled) return;
     let isMounted = true;
 
     const fetchData = async () => {
@@ -120,6 +134,15 @@ const App: React.FC = () => {
       }
     };
 
+    const fetchBridge = async () => {
+      try {
+        const status = await fetchBridgeStatus();
+        if (isMounted) setBridgeStatus(status);
+      } catch (err) {
+        console.error('Failed to fetch API bridge status:', err);
+      }
+    };
+
     const fetchWallet = async () => {
       try {
         const data = await fetchWalletBalance();
@@ -133,6 +156,7 @@ const App: React.FC = () => {
       fetchData();
       fetchMining();
       fetchStatus();
+      fetchBridge();
       fetchWallet();
     };
 
@@ -141,6 +165,7 @@ const App: React.FC = () => {
     const miningIntervalId = setInterval(() => {
       fetchMining();
       fetchStatus();
+      fetchBridge();
     }, 5000);
     const walletIntervalId = setInterval(fetchWallet, 15000);
 
@@ -159,7 +184,7 @@ const App: React.FC = () => {
       clearInterval(walletIntervalId);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, []);
+  }, [appKilled]);
 
   const loadPriceData = useCallback(async (tf: Timeframe) => {
     setPriceLoading(true);
@@ -175,14 +200,24 @@ const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (appKilled) return;
     loadPriceData(timeframe);
     const priceIntervalId = setInterval(() => loadPriceData(timeframe), 60_000);
     return () => clearInterval(priceIntervalId);
-  }, [timeframe, loadPriceData]);
+  }, [timeframe, loadPriceData, appKilled]);
 
   const handleMinerStatusChange = (next: MinerStatus) => {
     setMinerStatus(next);
     refreshMiningNow();
+  };
+
+  const handleBridgeStatusChange = (next: BridgeStatus) => {
+    setBridgeStatus(next);
+  };
+
+  const handleAppKilled = () => {
+    setAppKilled(true);
+    setError(null);
   };
 
   const mobileTabs: { id: Exclude<TabId, 'all'>; label: string; icon: React.ReactNode }[] = [
@@ -205,34 +240,64 @@ const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#121212] text-white font-sans antialiased selection:bg-green-500 selection:text-black">
-      <Header />
+      <Header onAppKilled={handleAppKilled} appKilled={appKilled} />
       <main className="container mx-auto p-4 sm:p-6 lg:p-8 pb-28 md:pb-8 max-w-7xl">
         {/* Desktop tab switcher */}
-        <div className="hidden md:flex items-center gap-2 mb-6">
-          {desktopTabs.map((tab) => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => selectTab(tab.id)}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors border ${
-                  isActive
-                    ? 'bg-green-500/15 text-green-400 border-green-500/40'
-                    : 'bg-[#18181b] text-neutral-400 border-neutral-800 hover:text-white hover:border-neutral-700'
-                }`}
-              >
-                {tab.icon}
-                <span>{tab.label}</span>
-                {tab.id === 'mining' && minerStatus?.running && (
-                  <span className="w-2 h-2 rounded-full bg-green-400" />
-                )}
-              </button>
-            );
-          })}
-        </div>
+        {!appKilled && (
+          <div className="hidden md:flex items-center gap-2 mb-6">
+            {desktopTabs.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => selectTab(tab.id)}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors border ${
+                    isActive
+                      ? 'bg-green-500/15 text-green-400 border-green-500/40'
+                      : 'bg-[#18181b] text-neutral-400 border-neutral-800 hover:text-white hover:border-neutral-700'
+                  }`}
+                >
+                  {tab.icon}
+                  <span>{tab.label}</span>
+                  {tab.id === 'mining' && minerStatus?.running && (
+                    <span className="w-2 h-2 rounded-full bg-green-400" />
+                  )}
+                  {tab.id === 'controls' && bridgeStatus?.running && (
+                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
-        {loading ? (
+        {appKilled ? (
+          <div className="bg-rose-950/30 border border-rose-800/70 text-rose-100 p-8 rounded-2xl text-center max-w-lg mx-auto my-14 space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/40 text-rose-400 flex items-center justify-center mx-auto">
+              <OctagonX className="w-6 h-6" />
+            </div>
+            <div>
+              <h2 className="font-bold text-xl text-white">Dashboard Shut Down</h2>
+              <p className="text-sm text-neutral-400 mt-1.5 leading-relaxed">
+                The backend server has been terminated via the Kill Switch. Relaunch it on your PC
+                when you&apos;re ready to reconnect.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setAppKilled(false);
+                setLoading(true);
+                setError(null);
+              }}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-neutral-800 hover:bg-neutral-700 text-white text-sm font-semibold rounded-xl transition-colors border border-neutral-700"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Reconnect
+            </button>
+          </div>
+        ) : loading ? (
           <div className="flex flex-col justify-center items-center h-80 space-y-4">
             <RefreshCw className="w-8 h-8 text-green-400 animate-spin" />
             <p className="text-base text-neutral-400 font-mono">Initializing Hardware Telemetry...</p>
@@ -265,7 +330,8 @@ const App: React.FC = () => {
             <div className={activeTab === 'all' || mobileActiveTab === 'controls' ? 'space-y-6' : 'hidden'}>
               <GpuClockControl />
               <GpuPowerControl />
-              <SystemControlPanel />
+              <BridgeControl status={bridgeStatus} onStatusChange={handleBridgeStatusChange} />
+              <SystemControlPanel onAppKilled={handleAppKilled} />
             </div>
 
             <div className={activeTab === 'all' || mobileActiveTab === 'mining' ? 'space-y-6' : 'hidden'}>
@@ -287,42 +353,47 @@ const App: React.FC = () => {
       </main>
 
       {/* Mobile bottom tab bar */}
-      <nav
-        aria-label="Primary navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-[#121212]/95 backdrop-blur-md border-t border-neutral-800/90 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-      >
-        <div className="grid grid-cols-4 h-20">
-          {mobileTabs.map((tab) => {
-            const isActive = mobileActiveTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => selectTab(tab.id)}
-                className={`relative flex flex-col items-center justify-center gap-1.5 transition-colors active:scale-95 ${
-                  isActive ? 'text-green-400' : 'text-neutral-400 active:text-neutral-200'
-                }`}
-              >
-                {isActive && (
-                  <span className="absolute top-0 inset-x-4 h-0.5 rounded-b-full bg-green-400" />
-                )}
-                <span
-                  className={`relative flex items-center justify-center px-3.5 py-1 rounded-full transition-colors ${
-                    isActive ? 'bg-green-500/15' : 'bg-transparent'
+      {!appKilled && (
+        <nav
+          aria-label="Primary navigation"
+          className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-[#121212]/95 backdrop-blur-md border-t border-neutral-800/90 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
+          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+        >
+          <div className="grid grid-cols-4 h-20">
+            {mobileTabs.map((tab) => {
+              const isActive = mobileActiveTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => selectTab(tab.id)}
+                  className={`relative flex flex-col items-center justify-center gap-1.5 transition-colors active:scale-95 ${
+                    isActive ? 'text-green-400' : 'text-neutral-400 active:text-neutral-200'
                   }`}
                 >
-                  {tab.icon}
-                  {tab.id === 'mining' && minerStatus?.running && (
-                    <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-green-400 ring-2 ring-[#121212]" />
+                  {isActive && (
+                    <span className="absolute top-0 inset-x-4 h-0.5 rounded-b-full bg-green-400" />
                   )}
-                </span>
-                <span className="text-xs font-semibold tracking-wide">{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+                  <span
+                    className={`relative flex items-center justify-center px-3.5 py-1 rounded-full transition-colors ${
+                      isActive ? 'bg-green-500/15' : 'bg-transparent'
+                    }`}
+                  >
+                    {tab.icon}
+                    {tab.id === 'mining' && minerStatus?.running && (
+                      <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-green-400 ring-2 ring-[#121212]" />
+                    )}
+                    {tab.id === 'controls' && bridgeStatus?.running && (
+                      <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#121212]" />
+                    )}
+                  </span>
+                  <span className="text-xs font-semibold tracking-wide">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
     </div>
   );
 };

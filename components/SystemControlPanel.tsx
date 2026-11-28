@@ -4,6 +4,7 @@ import {
   RotateCcw,
   LogOut,
   MonitorCog,
+  OctagonX,
   AlertTriangle,
   AlertCircle,
   CheckCircle2,
@@ -11,10 +12,16 @@ import {
   X,
 } from 'lucide-react';
 import { SystemPowerAction } from '../types';
-import { triggerSystemPowerAction } from '../services/api';
+import { triggerSystemPowerAction, killDashboardApp } from '../services/api';
+
+interface SystemControlPanelProps {
+  onAppKilled?: () => void;
+}
+
+type PendingActionId = SystemPowerAction | 'kill-app';
 
 interface ActionMeta {
-  id: SystemPowerAction;
+  id: PendingActionId;
   label: string;
   subtitle: string;
   confirmTitle: string;
@@ -71,7 +78,22 @@ const SYSTEM_ACTIONS: ActionMeta[] = [
   },
 ];
 
-const SystemControlPanel: React.FC = () => {
+const KILL_SWITCH_ACTION: ActionMeta = {
+  id: 'kill-app',
+  label: 'App Kill Switch',
+  subtitle: 'Shut down dashboard server completely',
+  confirmTitle: 'Shut down Dashboard App?',
+  confirmDescription:
+    'This completely terminates the Dashboard backend server on port 3000. You will need to relaunch it on your PC (via StartMiningDashboard / start_miner.vbs) to reconnect.',
+  confirmButtonLabel: 'Kill App Now',
+  icon: <OctagonX className="w-5 h-5" />,
+  buttonClasses:
+    'bg-rose-950/50 hover:bg-rose-950/80 active:scale-[0.99] border-rose-700/70 text-rose-200',
+  iconBoxClasses: 'bg-rose-500/20 border-rose-500/40 text-rose-400',
+  confirmButtonClasses: 'bg-rose-600 hover:bg-rose-500 border-rose-500 text-white',
+};
+
+const SystemControlPanel: React.FC<SystemControlPanelProps> = ({ onAppKilled }) => {
   const [pendingAction, setPendingAction] = useState<ActionMeta | null>(null);
   const [busy, setBusy] = useState(false);
   const [resultMessage, setResultMessage] = useState<string | null>(null);
@@ -95,9 +117,16 @@ const SystemControlPanel: React.FC = () => {
     setError(null);
     setResultMessage(null);
     try {
-      const res = await triggerSystemPowerAction(pendingAction.id);
-      setResultMessage(res.message);
-      setPendingAction(null);
+      if (pendingAction.id === 'kill-app') {
+        const res = await killDashboardApp();
+        setResultMessage(res.message);
+        setPendingAction(null);
+        onAppKilled?.();
+      } else {
+        const res = await triggerSystemPowerAction(pendingAction.id);
+        setResultMessage(res.message);
+        setPendingAction(null);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setPendingAction(null);
@@ -108,8 +137,8 @@ const SystemControlPanel: React.FC = () => {
 
   return (
     <>
-      <section className="bg-neutral-900/60 border border-neutral-800 rounded-xl p-4 sm:p-5 backdrop-blur">
-        <div className="flex items-center justify-between gap-3 mb-4">
+      <section className="bg-neutral-900/60 border border-neutral-800 rounded-xl p-4 sm:p-5 backdrop-blur space-y-4">
+        <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <MonitorCog className="w-5 h-5 text-neutral-300" />
             <h2 className="text-lg sm:text-xl font-bold text-white tracking-wide">
@@ -148,8 +177,38 @@ const SystemControlPanel: React.FC = () => {
           ))}
         </div>
 
+        {/* App Kill Switch */}
+        <div className="pt-3 border-t border-neutral-800/80">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setError(null);
+              setPendingAction(KILL_SWITCH_ACTION);
+            }}
+            className={`w-full flex items-center justify-between gap-3.5 p-3.5 min-h-[68px] rounded-xl border text-left transition-all disabled:opacity-50 ${KILL_SWITCH_ACTION.buttonClasses}`}
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className={`p-2.5 rounded-lg border shrink-0 ${KILL_SWITCH_ACTION.iconBoxClasses}`}>
+                {KILL_SWITCH_ACTION.icon}
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-white leading-tight">
+                  {KILL_SWITCH_ACTION.label}
+                </div>
+                <div className="text-xs text-rose-200/75 mt-0.5 truncate">
+                  {KILL_SWITCH_ACTION.subtitle}
+                </div>
+              </div>
+            </div>
+            <span className="shrink-0 text-[11px] font-mono font-semibold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-300">
+              Kill
+            </span>
+          </button>
+        </div>
+
         {resultMessage && (
-          <div className="mt-4 flex items-center justify-between gap-2 bg-green-950/40 border border-green-800/60 text-green-200 text-xs rounded-lg px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2 bg-green-950/40 border border-green-800/60 text-green-200 text-xs rounded-lg px-3 py-2.5">
             <span className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-green-400 shrink-0" />
               {resultMessage}
@@ -166,7 +225,7 @@ const SystemControlPanel: React.FC = () => {
         )}
 
         {error && (
-          <div className="mt-4 flex items-start justify-between gap-2 bg-red-950/50 border border-red-800/80 text-red-200 text-xs rounded-lg px-3 py-2.5">
+          <div className="flex items-start justify-between gap-2 bg-red-950/50 border border-red-800/80 text-red-200 text-xs rounded-lg px-3 py-2.5">
             <span className="flex items-start gap-2">
               <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
               {error}
