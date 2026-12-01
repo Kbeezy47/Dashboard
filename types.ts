@@ -226,3 +226,22 @@ export interface MinerStatus {
   uptimeSeconds: number | null;
   error?: string | null;
 }
+
+// --- PowerShell Terminal PWA Control ------------------------------------------
+
+export interface TerminalUrls {
+  local: string;
+  lan: string | null;
+  tailscale: string | null;
+}
+
+export interface TerminalStatus {
+  state: 'running' | 'stopped' | 'starting' | 'stopping';
+  running: boolean;
+  pid: number | null;
+  port: number;
+  startedAt: string | null;
+  uptimeSeconds: number | null;
+  urls: TerminalUrls;
+  error?: string | null;
+}

@@ -32,6 +32,11 @@ import {
   stopBridge,
 } from './services/bridgeControl';
 import {
+  getTerminalStatus,
+  startTerminal,
+  stopTerminal,
+} from './services/terminalControl';
+import {
   executeSystemPowerAction,
   isSystemPowerAction,
   SystemControlError,
@@ -1251,6 +1256,40 @@ app.post('/api/bridge/stop', requireLocal, async (_req: Request, res: Response) 
     console.error('Failed to stop API bridge:', err);
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Failed to stop API bridge.',
+    });
+  }
+});
+
+// --- PowerShell Terminal PWA Control (powershell-terminal-pwa/server.js) ------
+app.get('/api/terminal/status', async (_req: Request, res: Response) => {
+  try {
+    res.json(await getTerminalStatus());
+  } catch (err) {
+    console.error('Failed to query PowerShell Terminal status:', err);
+    res.status(503).json({
+      error: err instanceof Error ? err.message : 'Unable to query PowerShell Terminal status.',
+    });
+  }
+});
+
+app.post('/api/terminal/start', requireLocal, async (_req: Request, res: Response) => {
+  try {
+    res.json(await startTerminal());
+  } catch (err) {
+    console.error('Failed to start PowerShell Terminal PWA:', err);
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to start PowerShell Terminal PWA.',
+    });
+  }
+});
+
+app.post('/api/terminal/stop', requireLocal, async (_req: Request, res: Response) => {
+  try {
+    res.json(await stopTerminal());
+  } catch (err) {
+    console.error('Failed to stop PowerShell Terminal PWA:', err);
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to stop PowerShell Terminal PWA.',
     });
   }
 });

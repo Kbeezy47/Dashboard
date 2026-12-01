@@ -7,6 +7,7 @@ import {
   Timeframe,
   MinerStatus,
   BridgeStatus,
+  TerminalStatus,
 } from './types';
 import {
   fetchDashboardData,
@@ -15,12 +16,14 @@ import {
   fetchPriceData,
   fetchMinerStatus,
   fetchBridgeStatus,
+  fetchTerminalStatus,
 } from './services/api';
 import Header from './components/Header';
 import SystemInfoPanel from './components/SystemInfoPanel';
 import GpuClockControl from './components/GpuClockControl';
 import GpuPowerControl from './components/GpuPowerControl';
 import BridgeControl from './components/BridgeControl';
+import TerminalControl from './components/TerminalControl';
 import SystemControlPanel from './components/SystemControlPanel';
 import MiningStatsPanel from './components/MiningStatsPanel';
 import WalletBalancePanel from './components/WalletBalancePanel';
@@ -63,6 +66,7 @@ const App: React.FC = () => {
   const [miningData, setMiningData] = useState<MiningStats | null>(null);
   const [minerStatus, setMinerStatus] = useState<MinerStatus | null>(null);
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus | null>(null);
+  const [terminalStatus, setTerminalStatus] = useState<TerminalStatus | null>(null);
   const [walletData, setWalletData] = useState<WalletBalance | null>(null);
   const [priceData, setPriceData] = useState<PriceData | null>(null);
   const [priceLoading, setPriceLoading] = useState<boolean>(true);
@@ -143,6 +147,15 @@ const App: React.FC = () => {
       }
     };
 
+    const fetchTerminal = async () => {
+      try {
+        const status = await fetchTerminalStatus();
+        if (isMounted) setTerminalStatus(status);
+      } catch (err) {
+        console.error('Failed to fetch PowerShell Terminal status:', err);
+      }
+    };
+
     const fetchWallet = async () => {
       try {
         const data = await fetchWalletBalance();
@@ -157,6 +170,7 @@ const App: React.FC = () => {
       fetchMining();
       fetchStatus();
       fetchBridge();
+      fetchTerminal();
       fetchWallet();
     };
 
@@ -166,6 +180,7 @@ const App: React.FC = () => {
       fetchMining();
       fetchStatus();
       fetchBridge();
+      fetchTerminal();
     }, 5000);
     const walletIntervalId = setInterval(fetchWallet, 15000);
 
@@ -213,6 +228,10 @@ const App: React.FC = () => {
 
   const handleBridgeStatusChange = (next: BridgeStatus) => {
     setBridgeStatus(next);
+  };
+
+  const handleTerminalStatusChange = (next: TerminalStatus) => {
+    setTerminalStatus(next);
   };
 
   const handleAppKilled = () => {
@@ -331,6 +350,7 @@ const App: React.FC = () => {
               <GpuClockControl />
               <GpuPowerControl />
               <BridgeControl status={bridgeStatus} onStatusChange={handleBridgeStatusChange} />
+              <TerminalControl status={terminalStatus} onStatusChange={handleTerminalStatusChange} />
               <SystemControlPanel onAppKilled={handleAppKilled} />
             </div>
 

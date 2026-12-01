@@ -13,6 +13,7 @@ import {
   AppShutdownResult,
   BridgeStatus,
   MinerStatus,
+  TerminalStatus,
 } from '../types';
 
 export const fetchDashboardData = async (): Promise<DashboardData> => {
@@ -341,3 +342,19 @@ export const startMiner = (): Promise<MinerStatus> =>
 
 export const stopMiner = (): Promise<MinerStatus> =>
   postJson<MinerStatus>('/api/miner/stop', undefined, 'Miner stop');
+
+// --- PowerShell Terminal PWA Control ------------------------------------------
+
+export const fetchTerminalStatus = async (): Promise<TerminalStatus> => {
+  const response = await fetch('/api/terminal/status');
+  if (!response.ok) {
+    throw new Error('Failed to fetch PowerShell Terminal status');
+  }
+  return response.json();
+};
+
+export const startTerminal = (): Promise<TerminalStatus> =>
+  postJson<TerminalStatus>('/api/terminal/start', undefined, 'PowerShell Terminal start');
+
+export const stopTerminal = (): Promise<TerminalStatus> =>
+  postJson<TerminalStatus>('/api/terminal/stop', undefined, 'PowerShell Terminal stop');
