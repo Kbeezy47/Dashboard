@@ -6,11 +6,9 @@ import { MinerStatus } from '../types';
 
 const execFileAsync = promisify(execFile);
 
-const MINER_EXE =
-  process.env.MINER_EXE || 'C:\\Users\\kbgam\\Documents\\Mining\\krig-miner.exe';
-const MINER_PARSER_SCRIPT =
-  process.env.MINER_PARSER_SCRIPT || 'C:\\Users\\kbgam\\Documents\\Mining\\miner_parser.ps1';
-const MINER_WORK_DIR = path.dirname(MINER_EXE);
+const MINER_EXE = process.env.MINER_EXE || '';
+const MINER_PARSER_SCRIPT = process.env.MINER_PARSER_SCRIPT || '';
+const MINER_WORK_DIR = MINER_EXE ? path.dirname(MINER_EXE) : process.cwd();
 const HASHRATE_FILE = path.join(process.cwd(), 'hashrate.txt');
 
 const STATUS_CACHE_MS = 1_500;
@@ -52,6 +50,9 @@ interface ProcessSnapshot {
 }
 
 async function queryMinerProcess(): Promise<ProcessSnapshot> {
+  if (!MINER_EXE) {
+    return { running: false, pid: null, startedAt: null };
+  }
   const escapedExe = psEscape(MINER_EXE);
   const command = [
     `$ErrorActionPreference = 'SilentlyContinue'`,
@@ -161,6 +162,9 @@ export async function startMiner(): Promise<MinerStatus> {
       return status;
     }
 
+    if (!MINER_EXE || !MINER_PARSER_SCRIPT) {
+      throw new Error('MINER_EXE and MINER_PARSER_SCRIPT must be configured in .env.');
+    }
     await access(MINER_PARSER_SCRIPT).catch(() => {
       throw new Error(`Miner parser script not found at ${MINER_PARSER_SCRIPT}`);
     });

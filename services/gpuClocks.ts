@@ -1,5 +1,4 @@
 import { execFile } from 'child_process';
-import { existsSync } from 'fs';
 import path from 'path';
 import { promisify } from 'util';
 import { GpuClockStatus } from '../types';
@@ -73,8 +72,7 @@ function resolvePythonCandidates(): string[] {
   if (resolvedPythonExe) list.push(resolvedPythonExe);
   if (process.env.PYTHON_EXE) list.push(process.env.PYTHON_EXE);
   list.push('python');
-  const defaultUserPython = 'C:\\Users\\kbgam\\AppData\\Local\\Programs\\Python\\Python314\\python.exe';
-  if (existsSync(defaultUserPython)) list.push(defaultUserPython);
+  list.push('py');
   return Array.from(new Set(list));
 }
 

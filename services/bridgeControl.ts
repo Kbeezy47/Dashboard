@@ -8,7 +8,7 @@ import { BridgeStatus } from '../types';
 // --- Coding Agent API Bridge Control service ----------------------------------
 //
 // Starts and stops the local Coding Agent API Bridge
-// (`C:\Users\kbgam\Documents\dev\coding-agent\.venv\Scripts\python.exe agent_bridge.py`)
+// (`<BRIDGE_DIR>\.venv\Scripts\python.exe agent_bridge.py`)
 // plus Tailscale Funnel (`tailscale funnel --bg <port>` / `tailscale funnel off`).
 //
 // Note: We spawn `.venv\Scripts\python.exe agent_bridge.py` directly instead of
@@ -18,12 +18,10 @@ import { BridgeStatus } from '../types';
 
 const execFileAsync = promisify(execFile);
 
-const BRIDGE_SCRIPT_PATH =
-  process.env.BRIDGE_SCRIPT_PATH ||
-  'C:\\Users\\kbgam\\Documents\\dev\\coding-agent\\start_bridge.ps1';
-const BRIDGE_DIR = path.dirname(BRIDGE_SCRIPT_PATH);
-const BRIDGE_ENTRY = path.join(BRIDGE_DIR, 'agent_bridge.py');
-const BRIDGE_VENV_PYTHON = path.join(BRIDGE_DIR, '.venv', 'Scripts', 'python.exe');
+const BRIDGE_SCRIPT_PATH = process.env.BRIDGE_SCRIPT_PATH || '';
+const BRIDGE_DIR = BRIDGE_SCRIPT_PATH ? path.dirname(BRIDGE_SCRIPT_PATH) : '';
+const BRIDGE_ENTRY = BRIDGE_DIR ? path.join(BRIDGE_DIR, 'agent_bridge.py') : '';
+const BRIDGE_VENV_PYTHON = BRIDGE_DIR ? path.join(BRIDGE_DIR, '.venv', 'Scripts', 'python.exe') : '';
 const DEFAULT_BRIDGE_PORT = Number(process.env.BRIDGE_PORT) || 8787;
 
 const TAILSCALE_CANDIDATES = [
@@ -90,6 +88,10 @@ interface BridgeEnvSettings {
 
 async function readBridgeEnvSettings(): Promise<BridgeEnvSettings> {
   let port = DEFAULT_BRIDGE_PORT;
+  if (!BRIDGE_DIR) {
+    configuredPort = port;
+    return { port, logDir: path.join(process.cwd(), 'logs') };
+  }
   let logDir = path.join(BRIDGE_DIR, 'logs');
   const envFile = path.join(BRIDGE_DIR, '.env');
 
@@ -227,6 +229,9 @@ export async function startBridge(): Promise<BridgeStatus> {
       return status;
     }
 
+    if (!BRIDGE_SCRIPT_PATH || !BRIDGE_ENTRY) {
+      throw new Error('BRIDGE_SCRIPT_PATH is not configured in .env.');
+    }
     await access(BRIDGE_ENTRY).catch(() => {
       throw new Error(`agent_bridge.py not found at ${BRIDGE_ENTRY}`);
     });

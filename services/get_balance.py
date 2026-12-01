@@ -33,11 +33,12 @@ Output is a single JSON object matching the dashboard's PoolBalance contract:
 """
 
 import json
+import os
 import re
 import sys
 import urllib.request
 
-ADDRESS = "prl1pydcxqf6kwvzgrqx4gz5nt0mverm9hfkhkdj24k3k5ccjegaaz2mspxjy8f"
+ADDRESS = os.environ.get("PRL_WALLET_ADDRESS", "").strip()
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
     "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
@@ -271,6 +272,8 @@ def _split_from_page(html):
 
 def fetch_pool_split():
     """Returns ((confirmed, unconfirmed), errors) — split is None on failure."""
+    if not ADDRESS:
+        return None, ["PRL_WALLET_ADDRESS is not configured"]
     errors = []
     for url in POOL_API_URLS:
         try:

@@ -1,0 +1,21 @@
+# Optional Caddy reverse proxy configuration for remote access over Tailscale.
+# Copy this file to `Caddyfile` (git-ignored) and replace placeholder values.
+#
+# Generate a password hash:
+#   caddy hash-password --plaintext 'your-chosen-password'
+
+YOUR-DEVICE-NAME.YOUR-TAILNET.ts.net {
+	tls {
+		get_certificate tailscale
+	}
+
+	reverse_proxy 127.0.0.1:3000
+
+	basicauth {
+		admin <BCRYPT_PASSWORD_HASH>
+	}
+
+	log {
+		output file ./logs/caddy-access.log
+	}
+}

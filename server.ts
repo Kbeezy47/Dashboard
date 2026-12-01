@@ -149,7 +149,7 @@ const POOL_SPLIT_MAX_AGE_MS = 10 * 60_000;
 // reading is forced to 0 so a stale file does not look like live hashrate.
 const HASHRATE_FILE = path.join(process.cwd(), 'hashrate.txt');
 const HASHRATE_POLL_MS = 5_000;
-const MINER_EXE = 'C:\\Users\\kbgam\\Documents\\Mining\\krig-miner.exe';
+const MINER_EXE = process.env.MINER_EXE || '';
 const HASHRATE_OFFLINE = '0 TH/s';
 
 let telegramEstimate: TelegramBalance | null = null;
@@ -265,6 +265,10 @@ function applyBalanceSplit(): void {
 // startup; failures leave the previous exact split (or the Telegram fallback)
 // in place instead of dumping the total into unconfirmed.
 async function refreshPoolBalance(): Promise<void> {
+  if (!WALLET_ADDRESS) {
+    applyPoolBalance();
+    return;
+  }
   try {
     const split = await fetchKryptexPoolSplit(WALLET_ADDRESS);
     if (split) {
@@ -281,6 +285,7 @@ async function refreshPoolBalance(): Promise<void> {
 
 // True only when the Kryptex miner process is the executable at MINER_EXE.
 async function isMinerRunning(): Promise<boolean> {
+  if (!MINER_EXE) return false;
   const command = [
     `$p = '${MINER_EXE}'`,
     "$hit = Get-CimInstance Win32_Process -Filter \"Name = 'krig-miner.exe'\" |",
@@ -618,9 +623,7 @@ async function collectMetrics() {
 // returns 404. The balance is therefore read from the address page, which
 // embeds an "addressInfo" object in its React Server Component (RSC) payload.
 
-const WALLET_ADDRESS =
-  process.env.PRL_WALLET_ADDRESS ||
-  'prl1pydcxqf6kwvzgrqx4gz5nt0mverm9hfkhkdj24k3k5ccjegaaz2mspxjy8f';
+const WALLET_ADDRESS = process.env.PRL_WALLET_ADDRESS || '';
 const WALLET_API_URL = `https://explorer.pearlresearch.ai/api/address/${WALLET_ADDRESS}?network=mainnet`;
 const WALLET_PAGE_URL = `https://explorer.pearlresearch.ai/address/${WALLET_ADDRESS}?network=mainnet`;
 const WALLET_POLL_MS = 60_000;
@@ -743,6 +746,11 @@ async function fetchExplorerBalance(): Promise<number> {
 // The explorer call is a network round trip, so the balance is refreshed on a
 // timer and cached instead of being queried on every incoming HTTP request.
 async function refreshWalletBalance(): Promise<void> {
+  if (!WALLET_ADDRESS) {
+    walletData.available = false;
+    walletData.error = 'PRL_WALLET_ADDRESS is not configured';
+    return;
+  }
   try {
     const balanceVal = await fetchExplorerBalance();
 

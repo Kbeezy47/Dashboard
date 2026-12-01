@@ -12,6 +12,14 @@ jspm_packages/
 web_modules/
 bower_components/
 
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
 # Build output
 dist/
 dist-ssr/
@@ -94,13 +102,11 @@ $RECYCLE.BIN/
 # Cursor
 .cursor/
 
-# Optional local notes
+# Local runtime config & reverse proxy
 *.bak
 *.tmp
 .temp/
 .tmp/
 hashrate.txt
 Caddyfile
-
-# GPU power control runtime config (persisted Auto-Thermal settings)
 gpu-power-config.json
