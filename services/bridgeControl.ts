@@ -45,9 +45,10 @@ function sleep(ms: number): Promise<void> {
 
 async function runPowerShell(command: string, timeout = 12_000): Promise<string> {
   try {
+    const encoded = Buffer.from(command, 'utf16le').toString('base64');
     const { stdout } = await execFileAsync(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', command],
+      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
       { windowsHide: true, timeout, maxBuffer: 1024 * 1024 },
     );
     return stdout.trim();
@@ -133,7 +134,7 @@ async function queryBridgeProcess(): Promise<BridgeProcessSnapshot> {
     `  Where-Object { $_.CommandLine -and ($_.CommandLine -like '*agent_bridge.py*') } |`,
     `  Select-Object -First 1`,
     `$ps = Get-CimInstance Win32_Process |`,
-    `  Where-Object { ($_.Name -ieq 'powershell.exe' -or $_.Name -ieq 'pwsh.exe') -and $_.CommandLine -and ($_.CommandLine -like '*start_bridge.ps1*') } |`,
+    `  Where-Object { $_.ProcessId -ne $PID -and ($_.Name -ieq 'powershell.exe' -or $_.Name -ieq 'pwsh.exe') -and $_.CommandLine -and ($_.CommandLine -like '*start_bridge.ps1*') } |`,
     `  Select-Object -First 1`,
     `$wrapperPid = if ($ps) { [int]$ps.ProcessId } else { $null }`,
     `if ($py) {`,
@@ -298,10 +299,10 @@ export async function stopBridge(): Promise<BridgeStatus> {
     const stopCmd = [
       `$ErrorActionPreference = 'SilentlyContinue'`,
       `$wrappers = Get-CimInstance Win32_Process |`,
-      `  Where-Object { ($_.Name -ieq 'powershell.exe' -or $_.Name -ieq 'pwsh.exe') -and $_.CommandLine -and ($_.CommandLine -like '*start_bridge.ps1*') }`,
+      `  Where-Object { $_.ProcessId -ne $PID -and ($_.Name -ieq 'powershell.exe' -or $_.Name -ieq 'pwsh.exe') -and $_.CommandLine -and ($_.CommandLine -like '*start_bridge.ps1*') }`,
       `foreach ($w in $wrappers) { Stop-Process -Id $w.ProcessId -Force }`,
       `$bridges = Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" |`,
-      `  Where-Object { $_.CommandLine -and ($_.CommandLine -like '*agent_bridge.py*') }`,
+      `  Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -and ($_.CommandLine -like '*agent_bridge.py*') }`,
       `foreach ($b in $bridges) { Stop-Process -Id $b.ProcessId -Force }`,
     ].join('\n');
 
