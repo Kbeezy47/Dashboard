@@ -70,7 +70,20 @@ export interface PoolBalance {
   error?: string;               // Diagnostic message for the last failed read
 }
 
-// Mining Stats from KryptexMonitoringBot
+// Mining share counts from the Kryptex pool miner stats page.
+export interface MiningShares {
+  accepted: number;             // Valid / accepted shares
+  stale: number;                // Stale shares
+  rejected: number;             // Invalid / rejected shares
+  total: number;                // accepted + stale + rejected
+  acceptanceRatePct: number;    // (accepted / total) * 100
+  source: 'kryptex-pool' | 'unavailable';
+  available: boolean;
+  lastUpdated: string;
+  error?: string;
+}
+
+// Mining Stats from KryptexMonitoringBot + Kryptex Pool
 export interface MiningStats {
   workerStatus: string;
   currentHashrate: string;
@@ -89,6 +102,9 @@ export interface MiningStats {
   // Explicit, numeric balance contract. Always prefer this over deriving a
   // split from the string fields above.
   poolBalance: PoolBalance;
+
+  // Mining share counts (accepted / stale / rejected)
+  shares?: MiningShares;
 
   profit24h: string;
   profit7d?: string;
@@ -132,9 +148,6 @@ export interface PriceData {
 
 // Supported chart timeframes.
 export type Timeframe = '1h' | '6h' | '24h' | '7d' | '30d';
-
-// Supported averaging algorithms shown as chart tabs.
-export type AverageAlgorithm = 'raw' | 'sma' | 'ema' | 'bb';
 
 // --- GPU Power Control (nvidia-smi) -------------------------------------------
 
@@ -244,4 +257,69 @@ export interface TerminalStatus {
   uptimeSeconds: number | null;
   urls: TerminalUrls;
   error?: string | null;
+}
+
+// --- Windows Process Explorer -------------------------------------------------
+
+export type ProcessPriority =
+  | 'Idle'
+  | 'BelowNormal'
+  | 'Normal'
+  | 'AboveNormal'
+  | 'High'
+  | 'RealTime'
+  | 'Unknown';
+
+export interface ProcessInfo {
+  pid: number;
+  parentPid: number | null;
+  name: string;
+  cpuPercent: number;
+  cpuTimeSeconds: number;
+  memoryMb: number;
+  privateMemoryMb: number;
+  threads: number;
+  handles: number;
+  priority: ProcessPriority;
+  responding: boolean;
+  windowTitle: string | null;
+  executablePath: string | null;
+  commandLine: string | null;
+  startedAt: string | null;
+  uptimeSeconds: number | null;
+  isProtected: boolean;
+  protectedReason: string | null;
+}
+
+export interface ProcessListSummary {
+  totalProcesses: number;
+  totalThreads: number;
+  totalHandles: number;
+  totalMemoryMb: number;
+  totalCpuPercent: number;
+  logicalCpus: number;
+  notRespondingCount: number;
+}
+
+export interface ProcessListResponse {
+  processes: ProcessInfo[];
+  summary: ProcessListSummary;
+  selfPid: number;
+  timestamp: string;
+}
+
+export interface ProcessKillResult {
+  ok: boolean;
+  pid: number;
+  tree: boolean;
+  message: string;
+  timestamp: string;
+}
+
+export interface ProcessPriorityResult {
+  ok: boolean;
+  pid: number;
+  priority: ProcessPriority;
+  message: string;
+  timestamp: string;
 }

@@ -1,12 +1,13 @@
-import { PoolBalance } from '../types';
+import { MiningShares, PoolBalance } from '../types';
 
-// --- Kryptex PRL pool balance -------------------------------------------------
+// --- Kryptex PRL pool balance & shares ----------------------------------------
 //
 // The Kryptex Telegram bot only reports a TOTAL balance plus a rounded integer
 // percentage of the payout threshold, so it cannot produce an exact confirmed /
-// unconfirmed split. The pool's own miner stats page does expose exact
-// "Confirmed" and "Pending" figures (6 decimals in the rendered HTML, full float
-// precision in the embedded Nuxt payload). That page is the primary source.
+// unconfirmed split or share breakdown. The pool's own miner stats page exposes
+// exact "Confirmed" and "Pending" figures as well as worker share counts
+// ("Valid" = accepted, "Stale", "Invalid" = rejected). That page is the primary
+// source.
 //
 // There is currently no public JSON API for miner stats (the /api/v1/... URLs
 // below all return 404), but they are tried first so the code starts using a
@@ -28,6 +29,17 @@ export interface PoolSplit {
   reachedPct?: number;
 }
 
+export interface PoolShares {
+  accepted: number;
+  stale: number;
+  rejected: number;
+}
+
+export interface PoolStatsSnapshot {
+  split: PoolSplit | null;
+  shares: PoolShares | null;
+}
+
 /** Locks a PRL amount to the pool's 6-decimal precision. */
 export function round6(value: number): number {
   return Number.isFinite(value) ? Number(value.toFixed(6)) : 0;
@@ -37,6 +49,12 @@ function toFiniteNumber(raw: unknown): number | null {
   if (raw === undefined || raw === null) return null;
   const value = typeof raw === 'number' ? raw : parseFloat(String(raw).replace(/,/g, ''));
   return Number.isFinite(value) ? value : null;
+}
+
+function toNonNegativeInt(raw: unknown): number | null {
+  const num = toFiniteNumber(raw);
+  if (num === null || num < 0) return null;
+  return Math.round(num);
 }
 
 function pickNumber(obj: any, keys: string[]): number | null {
@@ -71,6 +89,20 @@ function extractSplitFromJson(payload: any): PoolSplit | null {
       unconfirmed: round6(unconfirmed),
       total: round6(total ?? confirmed + unconfirmed),
     };
+  }
+  return null;
+}
+
+function extractSharesFromJson(payload: any): PoolShares | null {
+  const objects = [payload, payload?.data, payload?.stats, payload?.miner, payload?.result, payload?.shares];
+  for (const obj of objects) {
+    if (!obj || typeof obj !== 'object') continue;
+    const accepted = toNonNegativeInt(obj.accepted ?? obj.valid ?? obj.valid_shares ?? obj.shares_valid);
+    const stale = toNonNegativeInt(obj.stale ?? obj.stale_shares ?? obj.shares_stale);
+    const rejected = toNonNegativeInt(obj.rejected ?? obj.invalid ?? obj.invalid_shares ?? obj.shares_invalid);
+    if (accepted !== null && stale !== null && rejected !== null) {
+      return { accepted, stale, rejected };
+    }
   }
   return null;
 }
@@ -126,6 +158,88 @@ export function parsePoolPage(html: string): PoolSplit | null {
   return null;
 }
 
+function sumColumnCells(html: string, colClass: string): number | null {
+  const re = new RegExp(
+    `<td[^>]*class="[^"]*\\b${colClass}\\b[^"]*"[^>]*>\\s*([\\d,\\s]+)\\s*<\\/td>`,
+    'gi',
+  );
+  let sum = 0;
+  let found = 0;
+  for (const match of html.matchAll(re)) {
+    const val = toNonNegativeInt(match[1].replace(/\s+/g, ''));
+    if (val !== null) {
+      sum += val;
+      found++;
+    }
+  }
+  return found > 0 ? sum : null;
+}
+
+/**
+ * Extracts accepted (valid), stale, and rejected (invalid) share counts from
+ * the Kryptex pool miner stats HTML page. Sums across all worker rows when
+ * multiple workers are present.
+ */
+export function parsePoolShares(html: string): PoolShares | null {
+  // 1. Rendered workers table cells: col-valid / col-stale / col-invalid
+  const valid = sumColumnCells(html, 'col-valid');
+  const stale = sumColumnCells(html, 'col-stale');
+  const invalid = sumColumnCells(html, 'col-invalid');
+  if (valid !== null && stale !== null && invalid !== null) {
+    return {
+      accepted: valid,
+      stale,
+      rejected: invalid,
+    };
+  }
+
+  // 2. Embedded Nuxt __NUXT_DATA__ JSON array fallback
+  const nuxtMatch = html.match(/<script[^>]*id="__NUXT_DATA__"[^>]*>([\s\S]*?)<\/script>/i);
+  if (nuxtMatch) {
+    try {
+      const data = JSON.parse(nuxtMatch[1]);
+      if (Array.isArray(data)) {
+        let acceptedSum = 0;
+        let staleSum = 0;
+        let rejectedSum = 0;
+        let workerHits = 0;
+        for (const item of data) {
+          if (
+            item &&
+            typeof item === 'object' &&
+            !Array.isArray(item) &&
+            typeof item.worker === 'number' &&
+            typeof item.valid === 'number' &&
+            typeof item.stale === 'number' &&
+            typeof item.invalid === 'number'
+          ) {
+            const v = toNonNegativeInt(data[item.valid]);
+            const s = toNonNegativeInt(data[item.stale]);
+            const inv = toNonNegativeInt(data[item.invalid]);
+            if (v !== null && s !== null && inv !== null) {
+              acceptedSum += v;
+              staleSum += s;
+              rejectedSum += inv;
+              workerHits++;
+            }
+          }
+        }
+        if (workerHits > 0) {
+          return {
+            accepted: acceptedSum,
+            stale: staleSum,
+            rejected: rejectedSum,
+          };
+        }
+      }
+    } catch {
+      // Ignore malformed JSON in Nuxt fallback.
+    }
+  }
+
+  return null;
+}
+
 function jsonApiUrls(wallet: string): string[] {
   return [
     `https://pool.kryptex.com/prl/api/v1/miner/stats/${wallet}`,
@@ -141,12 +255,14 @@ function pageUrls(wallet: string): string[] {
 }
 
 /**
- * Fetches the exact confirmed / unconfirmed split from the Kryptex pool.
- * Returns null when every strategy fails so the caller can fall back to the
- * Telegram estimate instead of dumping the total into "unconfirmed".
+ * Fetches both the exact confirmed / unconfirmed balance split AND mining
+ * share counts (accepted, stale, rejected) from the Kryptex pool in a single
+ * pass.
  */
-export async function fetchKryptexPoolSplit(wallet: string): Promise<PoolSplit | null> {
+export async function fetchKryptexPoolStats(wallet: string): Promise<PoolStatsSnapshot> {
   const failures: string[] = [];
+  let split: PoolSplit | null = null;
+  let shares: PoolShares | null = null;
 
   // 1. Direct pool API (preferred when available).
   for (const url of jsonApiUrls(wallet)) {
@@ -159,9 +275,11 @@ export async function fetchKryptexPoolSplit(wallet: string): Promise<PoolSplit |
         failures.push(`${url} -> HTTP ${res.status}`);
         continue;
       }
-      const split = extractSplitFromJson(await res.json());
-      if (split) return split;
-      failures.push(`${url} -> no confirmed/unconfirmed fields`);
+      const json = await res.json();
+      if (!split) split = extractSplitFromJson(json);
+      if (!shares) shares = extractSharesFromJson(json);
+      if (split && shares) return { split, shares };
+      failures.push(`${url} -> incomplete fields`);
     } catch (err) {
       failures.push(`${url} -> ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -178,16 +296,28 @@ export async function fetchKryptexPoolSplit(wallet: string): Promise<PoolSplit |
         failures.push(`${url} -> HTTP ${res.status}`);
         continue;
       }
-      const split = parsePoolPage(await res.text());
-      if (split) return split;
-      failures.push(`${url} -> no balance split in page`);
+      const html = await res.text();
+      if (!split) split = parsePoolPage(html);
+      if (!shares) shares = parsePoolShares(html);
+      if (split || shares) return { split, shares };
+      failures.push(`${url} -> no balance split or shares in page`);
     } catch (err) {
       failures.push(`${url} -> ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
-  console.warn(`[pool] exact split unavailable: ${failures.join('; ')}`);
-  return null;
+  console.warn(`[pool] stats unavailable: ${failures.join('; ')}`);
+  return { split, shares };
+}
+
+/**
+ * Fetches the exact confirmed / unconfirmed split from the Kryptex pool.
+ * Returns null when every strategy fails so the caller can fall back to the
+ * Telegram estimate instead of dumping the total into "unconfirmed".
+ */
+export async function fetchKryptexPoolSplit(wallet: string): Promise<PoolSplit | null> {
+  const { split } = await fetchKryptexPoolStats(wallet);
+  return split;
 }
 
 /** Builds the clean, explicit balance contract consumed by the dashboard. */
@@ -227,6 +357,46 @@ export function normalizePoolBalance(
     threshold: safeThreshold,
     // Only confirmed PRL counts toward the payout threshold.
     thresholdProgressPct: round6((confirmed / safeThreshold) * 100),
+    source,
+    available: true,
+    lastUpdated,
+    error,
+  };
+}
+
+/** Builds the normalized mining shares contract consumed by the dashboard. */
+export function normalizeMiningShares(
+  shares: PoolShares | null,
+  source: 'kryptex-pool' | 'unavailable',
+  lastUpdated: string = new Date().toISOString(),
+  error?: string,
+): MiningShares {
+  if (!shares) {
+    return {
+      accepted: 0,
+      stale: 0,
+      rejected: 0,
+      total: 0,
+      acceptanceRatePct: 0,
+      source: 'unavailable',
+      available: false,
+      lastUpdated,
+      error,
+    };
+  }
+
+  const accepted = Math.max(0, Math.round(shares.accepted));
+  const stale = Math.max(0, Math.round(shares.stale));
+  const rejected = Math.max(0, Math.round(shares.rejected));
+  const total = accepted + stale + rejected;
+  const acceptanceRatePct = total > 0 ? Number(((accepted / total) * 100).toFixed(2)) : 100;
+
+  return {
+    accepted,
+    stale,
+    rejected,
+    total,
+    acceptanceRatePct,
     source,
     available: true,
     lastUpdated,

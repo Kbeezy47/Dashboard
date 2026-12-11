@@ -8,7 +8,7 @@ import { createServer as createViteServer } from 'vite';
 import si from 'systeminformation';
 import { initTelegram, client, parseTelegramBalance, TelegramBalance } from "./services/telegramClient";
 import { NewMessage } from "telegram/events";
-import { MiningStats, WalletBalance, PoolBalance, PriceData, PricePoint, AutoThermalConfig } from './types';
+import { MiningStats, MiningShares, WalletBalance, PoolBalance, PriceData, PricePoint, AutoThermalConfig } from './types';
 import {
   initGpuPower,
   getStatus as getGpuPowerStatus,
@@ -42,11 +42,20 @@ import {
   SystemControlError,
 } from './services/systemControl';
 import {
-  fetchKryptexPoolSplit,
+  fetchKryptexPoolStats,
   normalizePoolBalance,
+  normalizeMiningShares,
   DEFAULT_PAYOUT_THRESHOLD,
   PoolSplit,
+  PoolShares,
 } from './services/poolBalance';
+import {
+  listProcesses,
+  killProcessByPid,
+  setProcessPriority,
+  isValidProcessPriority,
+  ProcessExplorerError,
+} from './services/processExplorer';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import {
@@ -122,7 +131,7 @@ app.use(helmet({
 // full-screen "Hardware API Connection Error" in the UI.
 const apiLimiter = rateLimit({
   windowMs: 1 * 60 * 1000, // 1 minute
-  max: 200, // allow up to 200 requests/minute
+  max: 300, // allow up to 300 requests/minute
   message: { error: 'Too many requests, please try again later' },
   standardHeaders: true,
   legacyHeaders: false,
@@ -161,6 +170,8 @@ let telegramEstimate: TelegramBalance | null = null;
 let telegramThreshold = DEFAULT_PAYOUT_THRESHOLD;
 let lastExactSplit: PoolSplit | null = null;
 let lastExactAt = 0;
+let lastPoolShares: PoolShares | null = null;
+let lastSharesAt = 0;
 
 let poolBalance: PoolBalance = normalizePoolBalance(
   null,
@@ -168,6 +179,13 @@ let poolBalance: PoolBalance = normalizePoolBalance(
   'unavailable',
   'Never',
   'Pool balance has not been queried yet',
+);
+
+let miningShares: MiningShares = normalizeMiningShares(
+  null,
+  'unavailable',
+  'Never',
+  'Mining shares have not been queried yet',
 );
 
 // Structured state holding parsed mining values
@@ -184,6 +202,7 @@ const miningData: MiningStats = {
   unconfirmedPercent: 0,
   payoutThreshold: String(DEFAULT_PAYOUT_THRESHOLD),
   poolBalance,
+  shares: miningShares,
   profit24h: "0",
   lastUpdated: "Never",
 };
@@ -269,23 +288,54 @@ function applyBalanceSplit(): void {
 // Refreshes the exact split from the Kryptex pool. Called on a timer and at
 // startup; failures leave the previous exact split (or the Telegram fallback)
 // in place instead of dumping the total into unconfirmed.
+function applyMiningShares(): void {
+  const fresh = lastPoolShares && Date.now() - lastSharesAt < POOL_SPLIT_MAX_AGE_MS
+    ? lastPoolShares
+    : null;
+
+  if (fresh) {
+    miningShares = normalizeMiningShares(
+      fresh,
+      'kryptex-pool',
+      new Date(lastSharesAt).toISOString(),
+    );
+  } else {
+    miningShares = normalizeMiningShares(
+      null,
+      'unavailable',
+      new Date().toISOString(),
+      'Kryptex pool share counts unavailable',
+    );
+  }
+
+  miningData.shares = miningShares;
+}
+
 async function refreshPoolBalance(): Promise<void> {
   if (!WALLET_ADDRESS) {
     applyPoolBalance();
+    applyMiningShares();
     return;
   }
   try {
-    const split = await fetchKryptexPoolSplit(WALLET_ADDRESS);
+    const { split, shares } = await fetchKryptexPoolStats(WALLET_ADDRESS);
     if (split) {
       lastExactSplit = split;
       lastExactAt = Date.now();
     } else {
       console.warn('[pool] falling back to the Telegram balance estimate');
     }
+    if (shares) {
+      lastPoolShares = shares;
+      lastSharesAt = Date.now();
+    } else {
+      console.warn('[pool] mining share counts unavailable');
+    }
   } catch (err) {
-    console.error('[pool] failed to refresh pool balance:', err);
+    console.error('[pool] failed to refresh pool stats:', err);
   }
   applyPoolBalance();
+  applyMiningShares();
 }
 
 // True only when the Kryptex miner process is the executable at MINER_EXE.
@@ -936,7 +986,11 @@ app.get('/api/stats', async (_req: Request, res: Response) => {
 // normalized confirmed/unconfirmed contract (exact values from the pool page,
 // falling back to the rounded Telegram estimate).
 app.get('/api/miner', (_req: Request, res: Response) => {
-  res.json({ ...miningData, poolBalance });
+  res.json({ ...miningData, poolBalance, shares: miningShares });
+});
+
+app.get('/api/miner/shares', (_req: Request, res: Response) => {
+  res.json(miningShares);
 });
 
 // Clean, explicit PRL pool balance contract:
@@ -1329,6 +1383,63 @@ app.post('/api/miner/stop', requireLocal, async (_req: Request, res: Response) =
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Failed to stop miner.',
     });
+  }
+});
+
+// --- Windows Process Explorer (list, kill, tree-kill, priority) ---------------
+function handleProcessExplorerError(res: Response, err: unknown): void {
+  if (err instanceof ProcessExplorerError) {
+    res.status(err.status).json({ error: err.message });
+    return;
+  }
+  console.error('Process explorer error:', err);
+  res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+}
+
+app.get('/api/processes', async (req: Request, res: Response) => {
+  const force = req.query.refresh === '1' || req.query.refresh === 'true';
+  try {
+    res.json(await listProcesses(force));
+  } catch (err) {
+    handleProcessExplorerError(res, err);
+  }
+});
+
+app.post('/api/processes/:pid/kill', requireLocal, async (req: Request, res: Response) => {
+  const pid = Number(req.params.pid);
+  const body = (req.body ?? {}) as { confirm?: unknown; tree?: unknown };
+  if (body.confirm !== true) {
+    res.status(400).json({ error: 'Explicit confirmation ("confirm": true) is required.' });
+    return;
+  }
+  if (!Number.isInteger(pid) || pid <= 0) {
+    res.status(400).json({ error: 'A valid positive integer PID is required.' });
+    return;
+  }
+  try {
+    res.json(await killProcessByPid(pid, { tree: body.tree === true }));
+  } catch (err) {
+    handleProcessExplorerError(res, err);
+  }
+});
+
+app.post('/api/processes/:pid/priority', requireLocal, async (req: Request, res: Response) => {
+  const pid = Number(req.params.pid);
+  const body = (req.body ?? {}) as { priority?: unknown };
+  if (!Number.isInteger(pid) || pid <= 0) {
+    res.status(400).json({ error: 'A valid positive integer PID is required.' });
+    return;
+  }
+  if (!isValidProcessPriority(body.priority)) {
+    res.status(400).json({
+      error: 'Invalid priority. Must be one of: Idle, BelowNormal, Normal, AboveNormal, High.',
+    });
+    return;
+  }
+  try {
+    res.json(await setProcessPriority(pid, body.priority));
+  } catch (err) {
+    handleProcessExplorerError(res, err);
   }
 });
 

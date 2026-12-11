@@ -14,6 +14,11 @@ import {
   BridgeStatus,
   MinerStatus,
   TerminalStatus,
+  MiningShares,
+  ProcessListResponse,
+  ProcessKillResult,
+  ProcessPriority,
+  ProcessPriorityResult,
 } from '../types';
 
 export const fetchDashboardData = async (): Promise<DashboardData> => {
@@ -181,6 +186,7 @@ function normalizeMiningStats(payload: MinerPayload): MiningStats {
     unconfirmedPercent: percent,
     payoutThreshold: payload.payoutThreshold || thresholdMatch?.[1] || '0',
     poolBalance,
+    shares: payload.shares as MiningShares | undefined,
     profit24h: payload.profit24h ?? '0',
     profit7d: payload.profit7d,
     profit30d: payload.profit30d,
@@ -358,3 +364,38 @@ export const startTerminal = (): Promise<TerminalStatus> =>
 
 export const stopTerminal = (): Promise<TerminalStatus> =>
   postJson<TerminalStatus>('/api/terminal/stop', undefined, 'PowerShell Terminal stop');
+
+// --- Windows Process Explorer -------------------------------------------------
+
+export const fetchProcesses = async (forceRefresh = false): Promise<ProcessListResponse> => {
+  const url = forceRefresh ? '/api/processes?refresh=1' : '/api/processes';
+  const response = await fetch(url);
+  if (!response.ok) {
+    let message = `Failed to fetch process list (${response.status})`;
+    try {
+      const payload = (await response.json()) as { error?: string };
+      if (payload?.error) message = payload.error;
+    } catch {
+      // Ignore non-JSON error bodies.
+    }
+    throw new Error(message);
+  }
+  return response.json();
+};
+
+export const killProcess = (pid: number, tree = false): Promise<ProcessKillResult> =>
+  postJson<ProcessKillResult>(
+    `/api/processes/${encodeURIComponent(String(pid))}/kill`,
+    { confirm: true, tree },
+    'Terminate process',
+  );
+
+export const updateProcessPriority = (
+  pid: number,
+  priority: ProcessPriority,
+): Promise<ProcessPriorityResult> =>
+  postJson<ProcessPriorityResult>(
+    `/api/processes/${encodeURIComponent(String(pid))}/priority`,
+    { priority },
+    'Update process priority',
+  );

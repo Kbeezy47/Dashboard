@@ -29,6 +29,7 @@ import MiningStatsPanel from './components/MiningStatsPanel';
 import WalletBalancePanel from './components/WalletBalancePanel';
 import PriceChart from './components/PriceChart';
 import MinerControl from './components/MinerControl';
+import ProcessExplorer from './components/ProcessExplorer';
 import {
   RefreshCw,
   AlertCircle,
@@ -38,9 +39,10 @@ import {
   Pickaxe,
   Wallet,
   LayoutGrid,
+  ListTree,
 } from 'lucide-react';
 
-type TabId = 'hardware' | 'controls' | 'mining' | 'wallet' | 'all';
+type TabId = 'hardware' | 'controls' | 'mining' | 'wallet' | 'processes' | 'all';
 
 const TAB_STORAGE_KEY = 'dashboard-active-tab';
 
@@ -51,7 +53,8 @@ function loadInitialTab(): TabId {
       saved === 'hardware' ||
       saved === 'controls' ||
       saved === 'mining' ||
-      saved === 'wallet'
+      saved === 'wallet' ||
+      saved === 'processes'
     ) {
       return saved;
     }
@@ -240,10 +243,11 @@ const App: React.FC = () => {
   };
 
   const mobileTabs: { id: Exclude<TabId, 'all'>; label: string; icon: React.ReactNode }[] = [
-    { id: 'hardware', label: 'Hardware', icon: <Cpu className="w-6 h-6" /> },
-    { id: 'controls', label: 'Controls', icon: <SlidersHorizontal className="w-6 h-6" /> },
-    { id: 'mining', label: 'Mining', icon: <Pickaxe className="w-6 h-6" /> },
-    { id: 'wallet', label: 'Wallet', icon: <Wallet className="w-6 h-6" /> },
+    { id: 'hardware', label: 'Hardware', icon: <Cpu className="w-5 h-5" /> },
+    { id: 'controls', label: 'Controls', icon: <SlidersHorizontal className="w-5 h-5" /> },
+    { id: 'mining', label: 'Mining', icon: <Pickaxe className="w-5 h-5" /> },
+    { id: 'wallet', label: 'Wallet', icon: <Wallet className="w-5 h-5" /> },
+    { id: 'processes', label: 'Processes', icon: <ListTree className="w-5 h-5" /> },
   ];
 
   const desktopTabs: { id: TabId; label: string; icon: React.ReactNode }[] = [
@@ -251,6 +255,7 @@ const App: React.FC = () => {
     { id: 'controls', label: 'Controls', icon: <SlidersHorizontal className="w-4 h-4" /> },
     { id: 'mining', label: 'Mining', icon: <Pickaxe className="w-4 h-4" /> },
     { id: 'wallet', label: 'Wallet', icon: <Wallet className="w-4 h-4" /> },
+    { id: 'processes', label: 'Processes', icon: <ListTree className="w-4 h-4" /> },
     { id: 'all', label: 'All', icon: <LayoutGrid className="w-4 h-4" /> },
   ];
 
@@ -368,6 +373,10 @@ const App: React.FC = () => {
                 onTimeframeChange={setTimeframe}
               />
             </div>
+
+            <div className={activeTab === 'all' || mobileActiveTab === 'processes' ? 'block' : 'hidden'}>
+              <ProcessExplorer active={!appKilled && (activeTab === 'all' || mobileActiveTab === 'processes')} />
+            </div>
           </div>
         ) : null}
       </main>
@@ -379,7 +388,7 @@ const App: React.FC = () => {
           className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-[#121212]/95 backdrop-blur-md border-t border-neutral-800/90 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
           style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
         >
-          <div className="grid grid-cols-4 h-20">
+          <div className="grid grid-cols-5 h-20">
             {mobileTabs.map((tab) => {
               const isActive = mobileActiveTab === tab.id;
               return (

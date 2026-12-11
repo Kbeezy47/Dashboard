@@ -11,6 +11,10 @@ import {
   Clock,
   ShieldCheck,
   Hourglass,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  BarChart3,
 } from 'lucide-react';
 
 interface MiningStatsPanelProps {
@@ -65,6 +69,26 @@ const MiningStatsPanel: React.FC<MiningStatsPanelProps> = ({ data }) => {
   const confirmedSharePct = unconfirmedSharePct !== null ? 100 - unconfirmedSharePct : null;
 
   const hasSplit = poolAvailable || (unconfirmedSharePct !== null && data?.balanceConfirmed !== undefined);
+
+  // Mining shares (accepted / stale / rejected)
+  const shares = data?.shares ?? null;
+  const sharesAvailable = shares?.available === true;
+  const totalShares = sharesAvailable ? shares!.total : 0;
+  const acceptedPct = sharesAvailable && totalShares > 0
+    ? (shares!.accepted / totalShares) * 100
+    : sharesAvailable
+      ? 100
+      : null;
+  const stalePct = sharesAvailable && totalShares > 0
+    ? (shares!.stale / totalShares) * 100
+    : sharesAvailable
+      ? 0
+      : null;
+  const rejectedPct = sharesAvailable && totalShares > 0
+    ? (shares!.rejected / totalShares) * 100
+    : sharesAvailable
+      ? 0
+      : null;
 
   return (
     <div className="space-y-6">
@@ -144,6 +168,105 @@ const MiningStatsPanel: React.FC<MiningStatsPanelProps> = ({ data }) => {
             accentColor="orange"
           />
         </div>
+      </div>
+
+      {/* Mining Shares Breakdown */}
+      <div>
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-lg sm:text-xl font-bold text-white tracking-wide flex items-center gap-2">
+            <BarChart3 className="w-5 h-5 text-emerald-400" />
+            Mining Shares
+          </h2>
+          <span className="text-xs text-neutral-400 font-mono">
+            {sharesAvailable
+              ? `${shares!.acceptanceRatePct.toFixed(2)}% valid • ${totalShares.toLocaleString()} total`
+              : 'Kryptex Pool (24h)'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {/* Accepted Shares */}
+          <StatCard
+            icon={<CheckCircle2 className="w-5 h-5 text-green-400" />}
+            title="Accepted Shares"
+            value={sharesAvailable ? shares!.accepted.toLocaleString() : '--'}
+            subValue={
+              acceptedPct !== null
+                ? `${acceptedPct.toFixed(2)}% of total`
+                : 'Awaiting pool data'
+            }
+            valueClassName="text-green-400"
+            accentColor="green"
+            progress={acceptedPct ?? undefined}
+          />
+
+          {/* Stale Shares */}
+          <StatCard
+            icon={<AlertTriangle className="w-5 h-5 text-amber-400" />}
+            title="Stale Shares"
+            value={sharesAvailable ? shares!.stale.toLocaleString() : '--'}
+            subValue={
+              stalePct !== null
+                ? `${stalePct.toFixed(2)}% of total`
+                : 'Awaiting pool data'
+            }
+            valueClassName="text-amber-400"
+            accentColor="orange"
+            progress={stalePct ?? undefined}
+          />
+
+          {/* Rejected Shares */}
+          <StatCard
+            icon={<XCircle className="w-5 h-5 text-red-400" />}
+            title="Rejected Shares"
+            value={sharesAvailable ? shares!.rejected.toLocaleString() : '--'}
+            subValue={
+              rejectedPct !== null
+                ? `${rejectedPct.toFixed(2)}% of total`
+                : 'Awaiting pool data'
+            }
+            valueClassName="text-red-400"
+            accentColor="red"
+            progress={rejectedPct ?? undefined}
+          />
+        </div>
+
+        {/* Share ratio bar */}
+        {sharesAvailable && totalShares > 0 && acceptedPct !== null && stalePct !== null && rejectedPct !== null && (
+          <div className="mt-4 bg-neutral-900/60 border border-neutral-800 rounded-xl p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono mb-2">
+              <span className="text-green-400">
+                Accepted {acceptedPct.toFixed(2)}% • {shares!.accepted.toLocaleString()}
+              </span>
+              <div className="flex items-center gap-4">
+                <span className="text-amber-400">
+                  Stale {stalePct.toFixed(2)}% • {shares!.stale.toLocaleString()}
+                </span>
+                <span className="text-red-400">
+                  Rejected {rejectedPct.toFixed(2)}% • {shares!.rejected.toLocaleString()}
+                </span>
+              </div>
+            </div>
+            <div className="w-full h-2.5 rounded-full overflow-hidden bg-neutral-800 flex">
+              <div
+                className="h-full bg-green-500 transition-all duration-300"
+                style={{ width: `${acceptedPct}%` }}
+              />
+              {stalePct > 0 && (
+                <div
+                  className="h-full bg-amber-500 transition-all duration-300"
+                  style={{ width: `${stalePct}%` }}
+                />
+              )}
+              {rejectedPct > 0 && (
+                <div
+                  className="h-full bg-red-500 transition-all duration-300"
+                  style={{ width: `${rejectedPct}%` }}
+                />
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Wallet Balance Breakdown */}

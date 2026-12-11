@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react';
-import { PriceData, Timeframe, AverageAlgorithm } from '../types';
+import { PriceData, Timeframe } from '../types';
 import { TrendingUp, TrendingDown, LineChart, Activity, Clock, AlertCircle } from 'lucide-react';
 
 interface PriceChartProps {
@@ -7,67 +7,6 @@ interface PriceChartProps {
   loading?: boolean;
   error?: string | null;
   onTimeframeChange?: (timeframe: Timeframe) => void;
-}
-
-// --- Averaging algorithms ---
-
-// Simple Moving Average: unweighted mean of the previous `period` points.
-function computeSMA(values: number[], period: number): (number | null)[] {
-  const result: (number | null)[] = [];
-  for (let i = 0; i < values.length; i++) {
-    if (i < period - 1) {
-      result.push(null);
-      continue;
-    }
-    let sum = 0;
-    for (let j = 0; j < period; j++) sum += values[i - j];
-    result.push(sum / period);
-  }
-  return result;
-}
-
-// Exponential Moving Average: weights recent points more heavily via a smoothing factor.
-function computeEMA(values: number[], period: number): (number | null)[] {
-  const result: (number | null)[] = [];
-  if (values.length === 0) return result;
-  const k = 2 / (period + 1);
-  let ema = values[0];
-  result.push(ema);
-  for (let i = 1; i < values.length; i++) {
-    ema = values[i] * k + ema * (1 - k);
-    result.push(ema);
-  }
-  return result;
-}
-
-// Bollinger Bands: SMA middle band with upper/lower bands at `multiplier` standard deviations.
-function computeBollinger(
-  values: number[],
-  period: number,
-  multiplier: number
-): { middle: (number | null)[]; upper: (number | null)[]; lower: (number | null)[] } {
-  const middle = computeSMA(values, period);
-  const upper: (number | null)[] = [];
-  const lower: (number | null)[] = [];
-
-  for (let i = 0; i < values.length; i++) {
-    const m = middle[i];
-    if (m === null || i < period - 1) {
-      upper.push(null);
-      lower.push(null);
-      continue;
-    }
-    let sumSq = 0;
-    for (let j = 0; j < period; j++) {
-      const diff = values[i - j] - m;
-      sumSq += diff * diff;
-    }
-    const stdDev = Math.sqrt(sumSq / period);
-    upper.push(m + multiplier * stdDev);
-    lower.push(m - multiplier * stdDev);
-  }
-
-  return { middle, upper, lower };
 }
 
 // --- Formatting helpers ---
@@ -114,22 +53,6 @@ const TIMEFRAMES: { value: Timeframe; label: string }[] = [
   { value: '30d', label: '30D' },
 ];
 
-const ALGORITHMS: { value: AverageAlgorithm; label: string; icon: React.ReactNode }[] = [
-  { value: 'raw', label: 'Raw', icon: <LineChart className="w-3.5 h-3.5" /> },
-  { value: 'sma', label: 'SMA', icon: <Activity className="w-3.5 h-3.5" /> },
-  { value: 'ema', label: 'EMA', icon: <TrendingUp className="w-3.5 h-3.5" /> },
-  { value: 'bb', label: 'BB', icon: <TrendingDown className="w-3.5 h-3.5" /> },
-];
-
-// Default lookback windows per timeframe, in periods.
-const DEFAULT_PERIODS: Record<Timeframe, number> = {
-  '1h': 5,
-  '6h': 10,
-  '24h': 20,
-  '7d': 20,
-  '30d': 20,
-};
-
 const PriceChart: React.FC<PriceChartProps> = ({
   data,
   loading = false,
@@ -137,32 +60,11 @@ const PriceChart: React.FC<PriceChartProps> = ({
   onTimeframeChange,
 }) => {
   const [timeframe, setTimeframe] = useState<Timeframe>('24h');
-  const [algorithm, setAlgorithm] = useState<AverageAlgorithm>('raw');
-  const [period, setPeriod] = useState<number>(DEFAULT_PERIODS['24h']);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
   const prices = data?.prices ?? [];
   const values = useMemo(() => prices.map((p) => p.price), [prices]);
-
-  // Compute the active overlay series for the selected algorithm.
-  const overlay = useMemo(() => {
-    if (values.length === 0) return null;
-    const safePeriod = Math.max(2, Math.min(period, values.length));
-
-    switch (algorithm) {
-      case 'sma':
-        return { type: 'sma' as const, series: computeSMA(values, safePeriod) };
-      case 'ema':
-        return { type: 'ema' as const, series: computeEMA(values, safePeriod) };
-      case 'bb': {
-        const bands = computeBollinger(values, safePeriod, 2);
-        return { type: 'bb' as const, ...bands };
-      }
-      default:
-        return null;
-    }
-  }, [values, algorithm, period]);
 
   // Determine overall direction for the color scheme.
   const isUp = (data?.priceChangePercent24h ?? 0) >= 0;
@@ -197,30 +99,10 @@ const PriceChart: React.FC<PriceChartProps> = ({
       `L ${points.map((p) => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(' L ')} ` +
       `L ${PADDING.left + innerWidth},${PADDING.top + innerHeight} Z`;
 
-    // Helper to build a path from a nullable series, breaking on gaps.
-    const seriesPath = (series: (number | null)[]): string | null => {
-      const segments: string[] = [];
-      let current: string[] = [];
-      series.forEach((val, idx) => {
-        if (val === null) {
-          if (current.length > 0) {
-            segments.push(current.join(' L '));
-            current = [];
-          }
-          return;
-        }
-        current.push(`${xFor(idx).toFixed(2)},${yFor(val).toFixed(2)}`);
-      });
-      if (current.length > 0) segments.push(current.join(' L '));
-      if (segments.length === 0) return null;
-      return segments.map((s) => `M ${s}`).join(' ');
-    };
-
     return {
       points,
       linePath,
       areaPath,
-      seriesPath,
       min,
       max,
       innerWidth,
@@ -232,7 +114,6 @@ const PriceChart: React.FC<PriceChartProps> = ({
 
   const handleTimeframeChange = (next: Timeframe) => {
     setTimeframe(next);
-    setPeriod(DEFAULT_PERIODS[next]);
     onTimeframeChange?.(next);
   };
 
@@ -324,42 +205,6 @@ const PriceChart: React.FC<PriceChartProps> = ({
               </button>
             ))}
           </div>
-        </div>
-
-        {/* Algorithm tabs */}
-        <div className="flex flex-wrap items-center gap-2 mb-4">
-          <div className="flex items-center gap-1 bg-neutral-900 border border-neutral-800 rounded-lg p-1">
-            {ALGORITHMS.map((algo) => (
-              <button
-                key={algo.value}
-                onClick={() => setAlgorithm(algo.value)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded transition-colors ${
-                  algorithm === algo.value
-                    ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30'
-                    : 'text-neutral-400 hover:text-white hover:bg-neutral-800'
-                }`}
-              >
-                {algo.icon}
-                {algo.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Period control (only relevant for SMA/EMA/BB) */}
-          {algorithm !== 'raw' && (
-            <div className="flex items-center gap-2 text-xs text-neutral-400">
-              <span className="font-mono">Period:</span>
-              <input
-                type="range"
-                min={2}
-                max={Math.max(2, Math.min(50, values.length))}
-                value={period}
-                onChange={(e) => setPeriod(Number(e.target.value))}
-                className="w-24 accent-cyan-400"
-              />
-              <span className="font-mono text-cyan-400 w-6">{period}</span>
-            </div>
-          )}
         </div>
 
         {/* Chart card */}
@@ -463,35 +308,6 @@ const PriceChart: React.FC<PriceChartProps> = ({
                   {/* Area fill under the price line */}
                   <path d={geometry.areaPath} fill="url(#priceGradient)" />
 
-                  {/* Bollinger Bands (drawn behind the price line) */}
-                  {overlay?.type === 'bb' && (
-                    <>
-                      <path
-                        d={geometry.seriesPath(overlay.upper) ?? ''}
-                        fill="none"
-                        stroke="#c084fc"
-                        strokeWidth="1.5"
-                        strokeDasharray="4 3"
-                        opacity="0.8"
-                      />
-                      <path
-                        d={geometry.seriesPath(overlay.lower) ?? ''}
-                        fill="none"
-                        stroke="#c084fc"
-                        strokeWidth="1.5"
-                        strokeDasharray="4 3"
-                        opacity="0.8"
-                      />
-                      <path
-                        d={geometry.seriesPath(overlay.middle) ?? ''}
-                        fill="none"
-                        stroke="#a78bfa"
-                        strokeWidth="1.5"
-                        opacity="0.9"
-                      />
-                    </>
-                  )}
-
                   {/* Main price line */}
                   <path
                     d={geometry.linePath}
@@ -501,18 +317,6 @@ const PriceChart: React.FC<PriceChartProps> = ({
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
-
-                  {/* SMA / EMA overlay line */}
-                  {(overlay?.type === 'sma' || overlay?.type === 'ema') && (
-                    <path
-                      d={geometry.seriesPath(overlay.series) ?? ''}
-                      fill="none"
-                      stroke={overlay.type === 'sma' ? '#22d3ee' : '#fbbf24'}
-                      strokeWidth="1.75"
-                      strokeDasharray="5 3"
-                      opacity="0.95"
-                    />
-                  )}
 
                   {/* Hover crosshair + marker */}
                   {hoveredPoint && (
@@ -593,30 +397,6 @@ const PriceChart: React.FC<PriceChartProps> = ({
               />
               <span className="text-neutral-400">Price</span>
             </div>
-            {algorithm === 'sma' && (
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-0.5 rounded bg-cyan-400" />
-                <span className="text-neutral-400">SMA ({period})</span>
-              </div>
-            )}
-            {algorithm === 'ema' && (
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-0.5 rounded bg-amber-400" />
-                <span className="text-neutral-400">EMA ({period})</span>
-              </div>
-            )}
-            {algorithm === 'bb' && (
-              <>
-                <div className="flex items-center gap-1.5">
-                  <span className="w-3 h-0.5 rounded bg-purple-400" />
-                  <span className="text-neutral-400">BB Middle ({period})</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="w-3 h-0.5 rounded bg-purple-400 opacity-60" />
-                  <span className="text-neutral-400">Bands (±2σ)</span>
-                </div>
-              </>
-            )}
           </div>
         </div>
       </div>
