@@ -265,7 +265,7 @@ const App: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#121212] text-white font-sans antialiased selection:bg-green-500 selection:text-black">
       <Header onAppKilled={handleAppKilled} appKilled={appKilled} />
-      <main className="container mx-auto p-4 sm:p-6 lg:p-8 pb-28 md:pb-8 max-w-7xl">
+      <main className="container mx-auto p-4 sm:p-6 lg:p-8 pb-32 md:pb-8 max-w-7xl">
         {/* Desktop tab switcher */}
         {!appKilled && (
           <div className="hidden md:flex items-center gap-2 mb-6">
@@ -386,9 +386,13 @@ const App: React.FC = () => {
         <nav
           aria-label="Primary navigation"
           className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-[#121212]/95 backdrop-blur-md border-t border-neutral-800/90 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
-          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          style={{
+            paddingBottom: 'max(env(safe-area-inset-bottom), 12px)',
+            paddingLeft: 'max(env(safe-area-inset-left), 12px)',
+            paddingRight: 'max(env(safe-area-inset-right), 12px)',
+          }}
         >
-          <div className="grid grid-cols-5 h-20">
+          <div className="grid grid-cols-5 h-16">
             {mobileTabs.map((tab) => {
               const isActive = mobileActiveTab === tab.id;
               return (
@@ -396,27 +400,29 @@ const App: React.FC = () => {
                   key={tab.id}
                   type="button"
                   onClick={() => selectTab(tab.id)}
-                  className={`relative flex flex-col items-center justify-center gap-1.5 transition-colors active:scale-95 ${
+                  className={`relative flex flex-col items-center justify-center gap-1 transition-colors active:scale-95 ${
                     isActive ? 'text-green-400' : 'text-neutral-400 active:text-neutral-200'
                   }`}
                 >
                   {isActive && (
-                    <span className="absolute top-0 inset-x-4 h-0.5 rounded-b-full bg-green-400" />
+                    <span className="absolute top-0 inset-x-2.5 h-0.5 rounded-b-full bg-green-400" />
                   )}
                   <span
-                    className={`relative flex items-center justify-center px-3.5 py-1 rounded-full transition-colors ${
+                    className={`relative flex items-center justify-center px-3 py-1 rounded-full transition-colors ${
                       isActive ? 'bg-green-500/15' : 'bg-transparent'
                     }`}
                   >
                     {tab.icon}
                     {tab.id === 'mining' && minerStatus?.running && (
-                      <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-green-400 ring-2 ring-[#121212]" />
+                      <span className="absolute top-0.5 right-1.5 w-2 h-2 rounded-full bg-green-400 ring-2 ring-[#121212]" />
                     )}
                     {tab.id === 'controls' && bridgeStatus?.running && (
-                      <span className="absolute top-0.5 right-2 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#121212]" />
+                      <span className="absolute top-0.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#121212]" />
                     )}
                   </span>
-                  <span className="text-xs font-semibold tracking-wide">{tab.label}</span>
+                  <span className="text-[11px] font-semibold leading-tight tracking-normal">
+                    {tab.label}
+                  </span>
                 </button>
               );
             })}
