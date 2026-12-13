@@ -231,6 +231,13 @@ export interface BridgeStatus {
   error?: string | null;
 }
 
+export interface MinerThermalShutdownEvent {
+  triggeredAt: string;
+  hotSpotTempC: number;
+  thresholdC: number;
+  error?: string | null;
+}
+
 export interface MinerStatus {
   state: 'running' | 'stopped' | 'starting' | 'stopping';
   running: boolean;
@@ -238,6 +245,8 @@ export interface MinerStatus {
   startedAt: string | null;
   uptimeSeconds: number | null;
   error?: string | null;
+  thermalShutdownThresholdC?: number;
+  lastThermalShutdown?: MinerThermalShutdownEvent | null;
 }
 
 // --- PowerShell Terminal PWA Control ------------------------------------------

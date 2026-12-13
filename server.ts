@@ -62,6 +62,9 @@ import {
   getMinerStatus,
   startMiner,
   stopMiner,
+  initMinerThermalGuard,
+  checkMinerThermalSafety,
+  MINER_THERMAL_SHUTDOWN_TEMP_C,
 } from './services/minerControl';
 
 // --- PRL Price Data (CoinGecko) ---
@@ -465,6 +468,7 @@ async function startServer() {
   // and start the Auto-Thermal loop before any network-backed work.
   await initGpuPower();
   await initGpuClocks();
+  initMinerThermalGuard(() => refreshHashrateFromFile());
 
   // Local file, so this is ready before the network-backed wallet and pool
   // fetches (and before Telegram, which may block on an interactive login).
@@ -618,6 +622,9 @@ async function collectMetrics() {
   const gpuFan = Math.round(Math.min(100, Math.max(0, (gpuFanRpm / GPU_FAN_MAX_RPM) * 100)));
   const gpuTemp = +gpuTempSensor.valueRaw.toFixed(1);
   const gpuHotspot = +gpuHotspotSensor.valueRaw.toFixed(1);
+  if (gpuHotspot > MINER_THERMAL_SHUTDOWN_TEMP_C) {
+    void checkMinerThermalSafety(gpuHotspot);
+  }
   const gpuMemoryTemp = +gpuMemSensor.valueRaw.toFixed(1);
   const gpuLoad = Math.round(gpuLoadSensor.valueRaw);
   const cpuTemp = +cpuTempSensor.valueRaw.toFixed(1);

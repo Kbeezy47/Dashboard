@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Power, Play, Square, Loader2, AlertCircle, Clock, X } from 'lucide-react';
+import { Power, Play, Square, Loader2, AlertCircle, Clock, X, Flame } from 'lucide-react';
 import { MinerStatus } from '../types';
 import { startMiner, stopMiner } from '../services/api';
 
@@ -142,15 +142,36 @@ const MinerControl: React.FC<MinerControlProps> = ({ status, onStatusChange }) =
         </span>
       </div>
 
-      <div className="flex items-center justify-between text-xs font-mono text-neutral-400 px-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-neutral-400 px-1">
         <span className="inline-flex items-center gap-1.5">
           <Clock className="w-3.5 h-3.5 text-neutral-500" />
           Uptime: <span className="text-neutral-200">{uptimeDisplay}</span>
+        </span>
+        <span className="inline-flex items-center gap-1 text-amber-400/90" title="Automatically stops miner if GPU hotspot exceeds threshold">
+          <Flame className="w-3.5 h-3.5" />
+          Cutoff &gt; {status?.thermalShutdownThresholdC ?? 90}°C
         </span>
         <span>
           PID: <span className="text-neutral-200">{running && status?.pid ? status.pid : '--'}</span>
         </span>
       </div>
+
+      {!running && status?.lastThermalShutdown && (
+        <div className="flex items-start gap-2 bg-amber-950/50 border border-amber-700/70 text-amber-200 text-xs rounded-lg px-3 py-2.5">
+          <Flame className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <span>
+            Thermal cutoff triggered at{' '}
+            <strong className="font-mono text-amber-100">
+              {status.lastThermalShutdown.hotSpotTempC.toFixed(1)}°C
+            </strong>{' '}
+            GPU hotspot (&gt; {status.lastThermalShutdown.thresholdC}°C) at{' '}
+            {new Date(status.lastThermalShutdown.triggeredAt).toLocaleTimeString()}.
+            {status.lastThermalShutdown.error
+              ? ` Stop error: ${status.lastThermalShutdown.error}`
+              : ' Miner was shut down automatically.'}
+          </span>
+        </div>
+      )}
 
       {busy ? (
         <button
