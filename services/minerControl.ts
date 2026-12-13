@@ -17,7 +17,7 @@ const STATUS_CACHE_MS = 1_500;
 // Hard safety cutoff: shut down the miner completely (leaving the dashboard
 // running) whenever the GPU Hot Spot temperature strictly exceeds 90°C (e.g. 91°C).
 export const MINER_THERMAL_SHUTDOWN_TEMP_C = 90;
-const MINER_THERMAL_POLL_MS = 3_000;
+const MINER_THERMAL_POLL_MS = 1_000;
 
 let inFlightAction: 'start' | 'stop' | null = null;
 let cachedStatus: { value: MinerStatus; at: number } | null = null;
@@ -148,7 +148,7 @@ async function killParserProcesses(): Promise<void> {
   const command = [
     `$ErrorActionPreference = 'SilentlyContinue'`,
     `$parsers = Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |`,
-    `  Where-Object { $_.CommandLine -and ($_.CommandLine -like '*miner_parser.ps1*') }`,
+    `  Where-Object { ($_.ProcessId -ne $PID) -and $_.CommandLine -and ($_.CommandLine -like '*miner_parser.ps1*') }`,
     `foreach ($ps in $parsers) {`,
     `  Stop-Process -Id $ps.ProcessId -Force`,
     `}`,
@@ -230,13 +230,19 @@ export async function stopMiner(): Promise<MinerStatus> {
 
   try {
     const escapedExe = psEscape(MINER_EXE);
-    // Stop miner_parser.ps1 first so any wrapper loop cannot respawn krig-miner.exe.
+    // Stop miner_parser.ps1 and cmd.exe wrappers first (excluding our own $PID so
+    // this PowerShell command never terminates itself before killing krig-miner.exe).
     const killCmd = [
       `$ErrorActionPreference = 'SilentlyContinue'`,
       `$parsers = Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" |`,
-      `  Where-Object { $_.CommandLine -and ($_.CommandLine -like '*miner_parser.ps1*') }`,
+      `  Where-Object { ($_.ProcessId -ne $PID) -and $_.CommandLine -and ($_.CommandLine -like '*miner_parser.ps1*') }`,
       `foreach ($ps in $parsers) {`,
       `  Stop-Process -Id $ps.ProcessId -Force`,
+      `}`,
+      `$shells = Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'" |`,
+      `  Where-Object { $_.CommandLine -and ($_.CommandLine -like '*krig-miner.exe*') }`,
+      `foreach ($sh in $shells) {`,
+      `  Stop-Process -Id $sh.ProcessId -Force`,
       `}`,
       `$p = '${escapedExe}'`,
       `$miners = Get-CimInstance Win32_Process -Filter "Name = 'krig-miner.exe'" |`,
@@ -247,6 +253,12 @@ export async function stopMiner(): Promise<MinerStatus> {
     ].join('\n');
 
     await runPowerShell(killCmd).catch(() => undefined);
+
+    // Fallback: ensure no krig-miner.exe process survives.
+    await execFileAsync('taskkill', ['/F', '/T', '/IM', 'krig-miner.exe'], {
+      windowsHide: true,
+      timeout: 5_000,
+    }).catch(() => undefined);
 
     const deadline = Date.now() + 8_000;
     while (Date.now() < deadline) {
