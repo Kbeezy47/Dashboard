@@ -705,17 +705,45 @@ const walletData: WalletBalance = {
   source: 'Pearl Explorer API',
 };
 
-// Derives a USD estimate for the local wallet from the PRL/USD rate that the
-// Kryptex bot reports alongside its own balance figure.
-function estimateWalletUsd(amount: number): string | undefined {
-  const poolBalance = parseFloat(miningData.balance);
-  const poolUsd = parseFloat(miningData.balanceUsd);
+// Returns the freshest positive PRL/USD spot price cached from CoinGecko.
+function getCachedPrlUsdRate(): number | null {
+  const preferred = priceCache.get('24h');
+  if (preferred && preferred.data.available && preferred.data.currentPrice > 0) {
+    return preferred.data.currentPrice;
+  }
+  let newest: { price: number; time: number } | null = null;
+  for (const entry of priceCache.values()) {
+    if (entry.data.available && entry.data.currentPrice > 0) {
+      if (!newest || entry.time > newest.time) {
+        newest = { price: entry.data.currentPrice, time: entry.time };
+      }
+    }
+  }
+  return newest ? newest.price : null;
+}
 
-  if (!Number.isFinite(poolBalance) || !Number.isFinite(poolUsd) || poolBalance <= 0) {
+// Derives a USD estimate for a PRL amount, preferring the live CoinGecko spot
+// price and falling back to the rate implied by the Kryptex bot's own
+// balance/USD pair.
+function estimateWalletUsd(amount: number): string | undefined {
+  const spotRate = getCachedPrlUsdRate();
+  if (spotRate !== null) {
+    return (amount * spotRate).toFixed(2);
+  }
+
+  const telegramBalance = parseFloat(miningData.balance);
+  const telegramUsd = parseFloat(miningData.balanceUsd);
+
+  if (
+    !Number.isFinite(telegramBalance) ||
+    !Number.isFinite(telegramUsd) ||
+    telegramBalance <= 0 ||
+    telegramUsd <= 0
+  ) {
     return undefined;
   }
 
-  return (amount * (poolUsd / poolBalance)).toFixed(2);
+  return (amount * (telegramUsd / telegramBalance)).toFixed(2);
 }
 
 // Reads the wallet balance from the explorer, trying the cheapest source first.
@@ -1008,6 +1036,12 @@ app.get('/api/pool-balance', (_req: Request, res: Response) => {
 
 // PRL wallet balance read from the Pearl Explorer Web API
 app.get('/api/wallet', (_req: Request, res: Response) => {
+  if (walletData.available) {
+    const bal = parseFloat(walletData.balance);
+    if (Number.isFinite(bal)) {
+      walletData.estimatedUsd = estimateWalletUsd(bal);
+    }
+  }
   res.json(walletData);
 });
 

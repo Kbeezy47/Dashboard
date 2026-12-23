@@ -19,6 +19,13 @@ import {
 
 interface MiningStatsPanelProps {
   data: MiningStats | null;
+  prlPriceUsd?: number | null;
+}
+
+function toAmount(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const value = parseFloat(raw);
+  return Number.isFinite(value) ? value : null;
 }
 
 // Splits "113.91 TH/s" into { value: "113.91", unit: "TH/s" }
@@ -35,7 +42,10 @@ const getStatusColor = (status: string): string => {
   return 'text-amber-400';
 };
 
-const MiningStatsPanel: React.FC<MiningStatsPanelProps> = ({ data }) => {
+const MiningStatsPanel: React.FC<MiningStatsPanelProps> = ({
+  data,
+  prlPriceUsd = null,
+}) => {
   const current = splitValueUnit(data?.currentHashrate || '0 TH/s');
   const avg = splitValueUnit(data?.avgHashrate3H || '0 TH/s');
   const total = splitValueUnit(data?.totalHashrate30m || '0 TH/s');
@@ -48,7 +58,32 @@ const MiningStatsPanel: React.FC<MiningStatsPanelProps> = ({ data }) => {
   const pool = data?.poolBalance ?? null;
   const poolAvailable = pool?.available === true;
 
+  const totalAmount = poolAvailable ? pool!.total : toAmount(data?.balance);
   const totalValue = poolAvailable ? pool!.total.toFixed(6) : data?.balance || '--';
+
+  const usdRate = (() => {
+    if (prlPriceUsd !== null && Number.isFinite(prlPriceUsd) && prlPriceUsd > 0) {
+      return prlPriceUsd;
+    }
+    const telegramBalance = toAmount(data?.balance);
+    const telegramUsd = toAmount(data?.balanceUsd);
+    if (
+      telegramBalance !== null &&
+      telegramUsd !== null &&
+      telegramBalance > 0 &&
+      telegramUsd > 0
+    ) {
+      return telegramUsd / telegramBalance;
+    }
+    return null;
+  })();
+
+  const totalBalanceUsd =
+    totalAmount !== null && usdRate !== null
+      ? `≈ $${(totalAmount * usdRate).toFixed(2)} USD`
+      : !poolAvailable && data?.balanceUsd && parseFloat(data.balanceUsd) > 0
+        ? `$${data.balanceUsd} USD`
+        : undefined;
   const confirmedValue = poolAvailable
     ? pool!.confirmed.toFixed(6)
     : data?.balanceConfirmed || '--';
@@ -292,7 +327,7 @@ const MiningStatsPanel: React.FC<MiningStatsPanelProps> = ({ data }) => {
             title="Total Balance"
             value={totalValue}
             unit={currency}
-            subValue={data?.balanceUsd ? `$${data.balanceUsd} USD` : undefined}
+            subValue={totalBalanceUsd}
             valueClassName="text-purple-400"
             accentColor="purple"
           />

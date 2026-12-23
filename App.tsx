@@ -259,6 +259,12 @@ const App: React.FC = () => {
     { id: 'all', label: 'All', icon: <LayoutGrid className="w-4 h-4" /> },
   ];
 
+  // Live PRL/USD spot price from CoinGecko (shared by Mining & Wallet panels).
+  const prlPriceUsd =
+    priceData?.available && Number.isFinite(priceData.currentPrice) && priceData.currentPrice > 0
+      ? priceData.currentPrice
+      : null;
+
   // Mobile always displays a single focused tab (falls back to hardware if desktop selected 'all').
   const mobileActiveTab: Exclude<TabId, 'all'> = activeTab === 'all' ? 'hardware' : activeTab;
 
@@ -361,11 +367,11 @@ const App: React.FC = () => {
 
             <div className={activeTab === 'all' || mobileActiveTab === 'mining' ? 'space-y-6' : 'hidden'}>
               <MinerControl status={minerStatus} onStatusChange={handleMinerStatusChange} />
-              <MiningStatsPanel data={miningData} />
+              <MiningStatsPanel data={miningData} prlPriceUsd={prlPriceUsd} />
             </div>
 
             <div className={activeTab === 'all' || mobileActiveTab === 'wallet' ? 'space-y-8' : 'hidden'}>
-              <WalletBalancePanel wallet={walletData} mining={miningData} />
+              <WalletBalancePanel wallet={walletData} mining={miningData} prlPriceUsd={prlPriceUsd} />
               <PriceChart
                 data={priceData}
                 loading={priceLoading}

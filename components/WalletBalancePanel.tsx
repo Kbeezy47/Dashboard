@@ -16,6 +16,7 @@ import {
 interface WalletBalancePanelProps {
   wallet: WalletBalance | null;
   mining: MiningStats | null;
+  prlPriceUsd?: number | null;
 }
 
 // Renders an ISO timestamp as a local time string, falling back to "Never".
@@ -37,7 +38,11 @@ function formatPoolAmount(value: number | null): string {
   return value !== null && Number.isFinite(value) ? value.toFixed(6) : '--';
 }
 
-const WalletBalancePanel: React.FC<WalletBalancePanelProps> = ({ wallet, mining }) => {
+const WalletBalancePanel: React.FC<WalletBalancePanelProps> = ({
+  wallet,
+  mining,
+  prlPriceUsd = null,
+}) => {
   const currency = wallet?.currency || mining?.balanceCurrency || 'PRL';
   const available = wallet?.available === true;
 
@@ -60,13 +65,34 @@ const WalletBalancePanel: React.FC<WalletBalancePanelProps> = ({ wallet, mining 
   const combined =
     walletAmount !== null && poolTotal !== null ? walletAmount + poolTotal : null;
 
-  // PRL -> USD rate implied by the pool's own balance/USD pair, so any PRL
-  // figure can be converted the same way the server converts the wallet one.
+  // PRL -> USD spot rate: prefer the live CoinGecko price so every card uses
+  // the exact same rate. Fall back to the rate implied by the Telegram bot's
+  // own balance/USD pair (using `mining.balance`, never `poolTotal`, because
+  // `mining.balanceUsd` corresponds to `mining.balance` rather than the full
+  // confirmed + unconfirmed pool total).
   const usdRate = (() => {
-    const poolUsdValue = toAmount(mining?.balanceUsd);
-    if (poolTotal === null || poolUsdValue === null || poolTotal <= 0) return null;
-    return poolUsdValue / poolTotal;
+    if (prlPriceUsd !== null && Number.isFinite(prlPriceUsd) && prlPriceUsd > 0) {
+      return prlPriceUsd;
+    }
+    const telegramBalance = toAmount(mining?.balance);
+    const telegramUsd = toAmount(mining?.balanceUsd);
+    if (
+      telegramBalance !== null &&
+      telegramUsd !== null &&
+      telegramBalance > 0 &&
+      telegramUsd > 0
+    ) {
+      return telegramUsd / telegramBalance;
+    }
+    return null;
   })();
+
+  const walletUsd =
+    walletAmount !== null && usdRate !== null
+      ? `≈ $${(walletAmount * usdRate).toFixed(2)} USD`
+      : available && wallet?.estimatedUsd
+        ? `≈ $${wallet.estimatedUsd} USD`
+        : undefined;
 
   const poolUsd =
     poolTotal !== null && usdRate !== null
@@ -151,9 +177,7 @@ const WalletBalancePanel: React.FC<WalletBalancePanelProps> = ({ wallet, mining 
             title="Wallet Balance"
             value={walletAmount !== null ? walletAmount.toFixed(2) : '--'}
             unit={currency}
-            subValue={
-              available && wallet?.estimatedUsd ? `≈ $${wallet.estimatedUsd} USD` : undefined
-            }
+            subValue={walletUsd}
             valueClassName="text-purple-400"
             accentColor="purple"
           />
